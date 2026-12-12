@@ -66,7 +66,9 @@ impl Robots {
                         });
                     }
                 }
-                _ => in_agent_lines = false,
+                // Other records (crawl-delay, sitemap, ...) are ignored and
+                // don't end a run of user-agent lines (RFC 9309, 2.2.4).
+                _ => {}
             }
         }
 
@@ -172,6 +174,13 @@ Disallow: /
         let r = Robots::parse(txt, "cewl-rs/0.1.0");
         assert!(!r.allowed("/x/y"));
         assert!(r.allowed("/y"));
+    }
+
+    #[test]
+    fn other_records_dont_split_a_group() {
+        let txt = "User-agent: cewl-rs\nCrawl-delay: 5\nSitemap: /s.xml\nUser-agent: other\nDisallow: /\n";
+        let r = Robots::parse(txt, "cewl-rs/0.1.0");
+        assert!(!r.allowed("/"));
     }
 
     #[test]
