@@ -72,6 +72,8 @@ pub struct CrawlResult {
     pub words: HashMap<String, usize>,
     pub emails: BTreeSet<String>,
     pub pages: Vec<Url>,
+    /// The crawl was stopped early by [`crawl_until`]'s `stop` future.
+    pub interrupted: bool,
 }
 
 /// Redirects followed for one link before giving up.
@@ -383,6 +385,24 @@ async fn fetch_page(
 
 /// Crawls breadth-first from the start URL and counts words across all pages.
 pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
+    crawl_until(cfg, std::future::pending()).await
+}
+
+/// Like [`crawl`], but stops as soon as `stop` completes (e.g. on Ctrl-C)
+/// and returns what was found until then, with `interrupted` set.
+pub async fn crawl_until(cfg: &Config, stop: impl Future<Output = ()>) -> Result<CrawlResult> {
+    let mut result = CrawlResult::default();
+    // Pages are added to `result` between awaits, so dropping the crawl at
+    // any await leaves only whole pages in it. Dropping it also aborts the
+    // requests still running.
+    tokio::select! {
+        r = crawl_into(cfg, &mut result) => r?,
+        () = stop => result.interrupted = true,
+    }
+    Ok(result)
+}
+
+async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
     if !matches!(cfg.start.scheme(), "http" | "https") {
         bail!("only http and https URLs are supported");
     }
@@ -404,7 +424,6 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
     let mut inflight = JoinSet::new();
     let mut started = 0usize;
     let mut bodies: HashSet<u64> = HashSet::new();
-    let mut result = CrawlResult::default();
 
     loop {
         while inflight.len() < concurrency && cfg.max_pages.is_none_or(|m| started < m) {
@@ -513,7 +532,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
         }
     }
 
-    Ok(result)
+    Ok(())
 }
 
 /// Words sorted by count (highest first), then alphabetically.

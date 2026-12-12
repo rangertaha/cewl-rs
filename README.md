@@ -153,6 +153,8 @@ Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` e
 
 Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
 
+Ctrl-C (SIGINT) or SIGTERM stops the crawl and writes the words found so far, then exits with 130 or 143. A second signal exits at once.
+
 ## Compared with CeWL
 
 `scripts/compare.sh` runs CeWL 6.2.1 and cewl-rs against the same fixture site on 127.0.0.1 and compares the word lists (`make compare`, needs `cewl` installed). Only the output of the two tools is compared.

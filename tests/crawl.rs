@@ -1052,3 +1052,227 @@ async fn cli_uses_proxy_environment_variables() {
         "{log:?}"
     );
 }
+
+/// Serves a start page linking to a page that never answers, so a crawl is
+/// still running when it gets a signal.
+async fn start_stalling_server(start_stalls: bool) -> u16 {
+    let app = Router::new()
+        .route(
+            "/",
+            get(move || async move {
+                if start_stalls {
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                }
+                Html(r#"<p>Gathered harvest words</p><a href="/stall">next</a>"#)
+            }),
+        )
+        .route(
+            "/stall",
+            get(|| async {
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                Html("<p>neverword</p>")
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    port
+}
+
+/// Runs the CLI with `-v`, sends `signal` once it has asked for `wait_for`,
+/// and returns its output.
+fn interrupt_cli(args: Vec<String>, wait_for: &str, signal: &str) -> std::process::Output {
+    interrupt_cmd(command(), args, wait_for, signal)
+}
+
+fn interrupt_cmd(
+    mut cmd: std::process::Command,
+    args: Vec<String>,
+    wait_for: &str,
+    signal: &str,
+) -> std::process::Output {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    let mut child = cmd
+        .args(args)
+        .arg("-v")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut seen = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(stderr.read_line(&mut line).unwrap() > 0, "{seen}");
+        seen.push_str(&line);
+        if line.starts_with("fetching ") && line.contains(wait_for) {
+            break;
+        }
+    }
+    for signal in signal.split(',') {
+        let status = std::process::Command::new("kill")
+            .args([signal, &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // the stalled request would take 300 s; the signal has to end the run
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pid = child.id();
+    std::thread::spawn(move || {
+        if rx.recv_timeout(Duration::from_secs(20)).is_err() {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+        }
+    });
+    let mut stdout = Vec::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut stdout)
+        .unwrap();
+    stderr.read_to_string(&mut seen).unwrap();
+    let status = child.wait().unwrap();
+    let _ = tx.send(());
+    std::process::Output {
+        status,
+        stdout,
+        stderr: seen.into_bytes(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_sigint_writes_the_words_found_so_far() {
+    let port = start_stalling_server(false).await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let out = tokio::task::spawn_blocking(move || {
+        interrupt_cli(vec![url, "--ignore-robots".into()], "/stall", "-INT")
+    })
+    .await
+    .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(130), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Gathered\nharvest\nnext\nwords\n"
+    );
+    assert!(stderr.contains("interrupted"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_sigterm_still_writes_the_output_file() {
+    let port = start_stalling_server(false).await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("sigterm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let words = dir.join("words.txt");
+    let emails = dir.join("emails.txt");
+    std::fs::write(&words, "old contents\n").unwrap();
+    let args = vec![
+        url,
+        "--ignore-robots".into(),
+        "-c".into(),
+        "-o".into(),
+        words.display().to_string(),
+        "--email-file".into(),
+        emails.display().to_string(),
+    ];
+    let out = tokio::task::spawn_blocking(move || interrupt_cli(args, "/stall", "-TERM"))
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(143), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&words).unwrap(),
+        "Gathered, 1\nharvest, 1\nnext, 1\nwords, 1\n"
+    );
+    assert_eq!(std::fs::read_to_string(&emails).unwrap(), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_interrupt_before_any_page_leaves_files_alone() {
+    let port = start_stalling_server(true).await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("sigint-early");
+    std::fs::create_dir_all(&dir).unwrap();
+    let words = dir.join("words.txt");
+    std::fs::write(&words, "old contents\n").unwrap();
+    let args = vec![
+        url,
+        "--ignore-robots".into(),
+        "-o".into(),
+        words.display().to_string(),
+    ];
+    let out = tokio::task::spawn_blocking(move || interrupt_cli(args, "/ ", "-INT"))
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(130), "{stderr}");
+    assert!(stderr.contains("interrupted"), "{stderr}");
+    assert!(!stderr.contains("no pages could be fetched"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&words).unwrap(), "old contents\n");
+}
+
+#[tokio::test]
+async fn crawl_until_keeps_what_was_found_when_stopped() {
+    let port = start_stalling_server(false).await;
+    let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    cfg.robots = false;
+    cfg.env_proxy = false;
+    let stop = tokio::time::sleep(Duration::from_secs(2));
+    let started = Instant::now();
+    let r = cewl_rs::crawl::crawl_until(&cfg, stop).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(r.interrupted);
+    assert_eq!(r.pages.len(), 1);
+    assert!(has(&r, "harvest") && !has(&r, "neverword"));
+
+    // a crawl that finishes first isn't marked as interrupted
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.env_proxy = false;
+    cfg.depth = 0;
+    let r = cewl_rs::crawl::crawl_until(&cfg, std::future::pending())
+        .await
+        .unwrap();
+    assert!(!r.interrupted && r.pages.len() == 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_sigint_ignored_at_start_stays_ignored() {
+    use std::os::unix::process::CommandExt;
+    let port = start_stalling_server(false).await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let mut cmd = command();
+    // like `cewl-rs ... &` in a shell script
+    // SAFETY: only calls signal(2), which is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let out = tokio::task::spawn_blocking(move || {
+        interrupt_cmd(
+            cmd,
+            vec![url, "--ignore-robots".into()],
+            "/stall",
+            "-INT,-TERM",
+        )
+    })
+    .await
+    .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // SIGINT did nothing, SIGTERM stopped the crawl
+    assert_eq!(out.status.code(), Some(143), "{stderr}");
+    assert_eq!(stderr.matches("interrupted").count(), 1, "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Gathered\nharvest\nnext\nwords\n"
+    );
+}

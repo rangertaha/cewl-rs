@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User agent, extra headers, proxy (or the proxy environment variables), TLS skip, concurrency, delay and timeout options
 - Authorization and Cookie from `-H` are only sent to the start host, Proxy-Authorization only to `--proxy`
 - Pages with the same content under different URLs are counted once
+- Ctrl-C or SIGTERM stops the crawl and still writes the words found so far
 - Man page and shell completions (`--man`, `--completions`)
 - Debian and RPM packages and a static musl tarball
 

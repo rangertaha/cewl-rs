@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, Parser};
@@ -8,16 +9,95 @@ use clap::{CommandFactory, Parser};
 use cewl_rs::cli::Args;
 use cewl_rs::{crawl, output};
 
+/// Exit status for the first SIGINT (130) or SIGTERM (143), 0 if none came.
+static SIGNALLED: AtomicU8 = AtomicU8::new(0);
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run().await {
+    let status = match run().await {
         Ok(()) => ExitCode::SUCCESS,
         // The reader went away (e.g. piped into `head`); that's not an error.
         Err(e) if is_broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Error: {e:?}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
+    };
+    match SIGNALLED.load(Ordering::SeqCst) {
+        0 => status,
+        code => ExitCode::from(code),
+    }
+}
+
+/// Watches for SIGINT and SIGTERM. The first one completes the returned
+/// future, so the crawl stops and what it found is still written; a second
+/// one exits at once. Signals that were ignored when the program started
+/// (e.g. SIGINT for `cewl-rs ... &` in a script) stay ignored.
+fn watch_signals() -> impl Future<Output = ()> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let listen = |kind: SignalKind, num: libc::c_int| {
+            (!was_ignored(num)).then(|| signal(kind).ok()).flatten()
+        };
+        let int = listen(SignalKind::interrupt(), libc::SIGINT);
+        let term = listen(SignalKind::terminate(), libc::SIGTERM);
+        if int.is_some() || term.is_some() {
+            tokio::spawn(async move {
+                let (mut int, mut term) = (int, term);
+                let mut tx = Some(tx);
+                loop {
+                    let code = tokio::select! {
+                        Some(()) = recv(&mut int) => 130,
+                        Some(()) = recv(&mut term) => 143,
+                        else => return,
+                    };
+                    match tx.take() {
+                        Some(tx) => {
+                            SIGNALLED.store(code, Ordering::SeqCst);
+                            let _ = tx.send(());
+                        }
+                        None => std::process::exit(code.into()),
+                    }
+                }
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            SIGNALLED.store(130, Ordering::SeqCst);
+            let _ = tx.send(());
+            if tokio::signal::ctrl_c().await.is_ok() {
+                std::process::exit(130);
+            }
+        }
+    });
+    async {
+        // No watcher (the sender was dropped) means no stop.
+        if rx.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn recv(sig: &mut Option<tokio::signal::unix::Signal>) -> Option<()> {
+    match sig {
+        Some(s) => s.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Whether `signum` was set to be ignored when the program started.
+#[cfg(unix)]
+fn was_ignored(signum: libc::c_int) -> bool {
+    // SAFETY: a null new action only reads the current one into `old`.
+    unsafe {
+        let mut old: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(signum, std::ptr::null(), &mut old) == 0
+            && old.sa_sigaction == libc::SIG_IGN
     }
 }
 
@@ -40,8 +120,19 @@ async fn run() -> Result<()> {
     }
 
     let cfg = args.to_config()?;
-    let result = crawl::crawl(&cfg).await?;
-    if result.pages.is_empty() {
+    let stop = watch_signals();
+    let result = crawl::crawl_until(&cfg, stop).await?;
+    if result.interrupted {
+        if result.pages.is_empty() {
+            // Nothing to write; any existing -o file is left alone.
+            eprintln!("interrupted before any page was fetched");
+            return Ok(());
+        }
+        eprintln!(
+            "interrupted, writing the words from the {} pages fetched so far",
+            result.pages.len()
+        );
+    } else if result.pages.is_empty() {
         bail!("no pages could be fetched from {}", cfg.start);
     }
 

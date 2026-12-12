@@ -13,7 +13,7 @@ use crate::words::WordOptions;
 #[command(
     name = "cewl-rs",
     version,
-    after_help = "Exit status: 0 on success, 1 on errors (including when no page could be fetched), 2 on usage errors.\nOnly crawl sites you are allowed to."
+    after_help = "Exit status: 0 on success, 1 on errors (including when no page could be fetched), 2 on usage errors.\nCtrl-C or SIGTERM stops the crawl and writes the words found so far (exit status 130 or 143).\nOnly crawl sites you are allowed to."
 )]
 pub struct Args {
     /// URL to start crawling from
