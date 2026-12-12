@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Breadth first crawler with depth, page count and same host limits (`-d`, `--max-pages`, `--offsite`)
 - Honors robots.txt by default, `--ignore-robots` to skip it
+- Redirects get the same robots.txt and same host checks as links
 - Unicode word splitting with min/max length, lowercase and number options
 - Words sorted by frequency, with counts (`-c`) or as JSON (`--json`)
 - Email extraction from page text and mailto links (`-e`, `--email-file`)

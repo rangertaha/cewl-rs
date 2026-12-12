@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use url::Url;
@@ -68,8 +68,12 @@ pub struct CrawlResult {
     pub pages: Vec<Url>,
 }
 
+/// Redirects followed for one link before giving up.
+const MAX_REDIRECTS: usize = 10;
+/// Redirects followed for robots.txt (RFC 9309 asks for at least five).
+const MAX_ROBOTS_REDIRECTS: usize = 5;
+
 struct PageData {
-    final_url: Url,
     body_hash: u64,
     words: Vec<String>,
     emails: Vec<String>,
@@ -78,6 +82,7 @@ struct PageData {
 
 enum Outcome {
     Page(PageData),
+    Redirect(Url),
     Skipped(String),
 }
 
@@ -125,7 +130,9 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
         .user_agent(&cfg.user_agent)
         .default_headers(headers)
         .timeout(cfg.timeout)
-        .redirect(reqwest::redirect::Policy::limited(10))
+        // Redirects are followed by the crawler so they get the same offsite
+        // and robots.txt checks as links.
+        .redirect(reqwest::redirect::Policy::none())
         .tls_danger_accept_invalid_certs(cfg.insecure);
     if let Some(p) = &cfg.proxy {
         builder = builder.proxy(reqwest::Proxy::all(p).context("invalid proxy URL")?);
@@ -139,6 +146,17 @@ fn host_key(url: &Url) -> String {
 
 fn origin_key(url: &Url) -> String {
     url.origin().ascii_serialization()
+}
+
+/// Where a 3xx response points to, if it's an http(s) URL.
+fn redirect_target(resp: &reqwest::Response) -> Option<Url> {
+    if !resp.status().is_redirection() {
+        return None;
+    }
+    let location = resp.headers().get(LOCATION)?.to_str().ok()?;
+    let mut url = resp.url().join(location.trim()).ok()?;
+    url.set_fragment(None);
+    matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
 fn robots_path(url: &Url) -> String {
@@ -155,11 +173,40 @@ async fn fetch_robots(
     user_agent: &str,
     verbose: bool,
 ) -> Robots {
-    let Ok(robots_url) = url.join("/robots.txt") else {
+    let Ok(mut robots_url) = url.join("/robots.txt") else {
         return Robots::allow_all();
     };
-    throttle.wait().await;
-    match client.get(robots_url.clone()).send().await {
+    let mut redirects = 0;
+    loop {
+        throttle.wait().await;
+        let resp = client.get(robots_url.clone()).send().await;
+        if let Ok(r) = &resp
+            && r.status().is_redirection()
+        {
+            // Only follow redirects on the same host; anything else counts as
+            // no robots.txt.
+            match redirect_target(r) {
+                Some(next)
+                    if redirects < MAX_ROBOTS_REDIRECTS && host_key(&next) == host_key(url) =>
+                {
+                    redirects += 1;
+                    robots_url = next;
+                    continue;
+                }
+                _ => return Robots::allow_all(),
+            }
+        }
+        return robots_from_response(resp, &robots_url, user_agent, verbose).await;
+    }
+}
+
+async fn robots_from_response(
+    resp: reqwest::Result<reqwest::Response>,
+    robots_url: &Url,
+    user_agent: &str,
+    verbose: bool,
+) -> Robots {
+    match resp {
         Ok(resp) if resp.status().is_success() => match resp.text().await {
             Ok(body) => Robots::parse(&body, user_agent),
             Err(_) => Robots::allow_all(),
@@ -189,12 +236,17 @@ async fn fetch_page(
     opts: WordOptions,
 ) -> Result<Outcome> {
     throttle.wait().await;
-    let resp = client.get(url).send().await?;
+    let resp = client.get(url.clone()).send().await?;
     let status = resp.status();
+    if status.is_redirection() {
+        return Ok(match redirect_target(&resp) {
+            Some(target) => Outcome::Redirect(target),
+            None => Outcome::Skipped(format!("status {status} without a usable Location")),
+        });
+    }
     if !status.is_success() {
         return Ok(Outcome::Skipped(format!("status {status}")));
     }
-    let final_url = resp.url().clone();
     let content_type = resp
         .headers()
         .get(CONTENT_TYPE)
@@ -209,14 +261,13 @@ async fn fetch_page(
     body.hash(&mut hasher);
     let body_hash = hasher.finish();
 
-    let page = extract::parse_html(&body, &final_url, attrs);
+    let page = extract::parse_html(&body, &url, attrs);
     let words = page
         .text
         .iter()
         .flat_map(|t| words::tokenize(t, &opts))
         .collect();
     Ok(Outcome::Page(PageData {
-        final_url,
         body_hash,
         words,
         emails: page.emails,
@@ -238,7 +289,8 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
 
     let mut hosts: HashSet<String> = HashSet::from([host_key(&cfg.start)]);
     let mut seen: HashSet<String> = HashSet::from([cfg.start.to_string()]);
-    let mut queue: VecDeque<(Url, usize)> = VecDeque::from([(cfg.start.clone(), 0)]);
+    // (url, depth, redirects followed to get here)
+    let mut queue: VecDeque<(Url, usize, usize)> = VecDeque::from([(cfg.start.clone(), 0, 0)]);
     let mut robots: HashMap<String, Robots> = HashMap::new();
     let mut inflight = JoinSet::new();
     let mut started = 0usize;
@@ -247,7 +299,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
 
     loop {
         while inflight.len() < concurrency && cfg.max_pages.is_none_or(|m| started < m) {
-            let Some((url, depth)) = queue.pop_front() else {
+            let Some((url, depth, hops)) = queue.pop_front() else {
                 break;
             };
             if cfg.robots {
@@ -275,15 +327,41 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
                 cfg.attrs,
                 cfg.words.clone(),
             );
-            inflight.spawn(async move { (url, depth, task.await) });
+            inflight.spawn(async move { (url, depth, hops, task.await) });
         }
 
         let Some(joined) = inflight.join_next().await else {
             break;
         };
-        let (url, depth, outcome) = joined.context("crawl task failed")?;
+        let (url, depth, hops, outcome) = joined.context("crawl task failed")?;
         let page = match outcome {
             Ok(Outcome::Page(p)) => p,
+            Ok(Outcome::Redirect(target)) => {
+                // A redirect isn't a page, so it doesn't count towards --max-pages.
+                started -= 1;
+                if hops >= MAX_REDIRECTS {
+                    eprintln!("error: {url}: too many redirects");
+                    continue;
+                }
+                // Follow a redirect on the start page (e.g. to www.) without treating it as offsite.
+                if depth == 0 {
+                    hosts.insert(host_key(&target));
+                } else if !cfg.offsite && !hosts.contains(&host_key(&target)) {
+                    if cfg.verbose {
+                        eprintln!("skipped {url}: redirected offsite to {target}");
+                    }
+                    continue;
+                }
+                if seen.insert(target.to_string()) {
+                    if cfg.verbose {
+                        eprintln!("{url} redirected to {target}");
+                    }
+                    queue.push_front((target, depth, hops + 1));
+                } else if cfg.verbose {
+                    eprintln!("skipped {url}: redirected to {target}, already seen");
+                }
+                continue;
+            }
             Ok(Outcome::Skipped(why)) => {
                 if cfg.verbose {
                     eprintln!("skipped {url}: {why}");
@@ -296,16 +374,6 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             }
         };
 
-        // Follow a redirect on the start page (e.g. to www.) without treating it as offsite.
-        if depth == 0 {
-            hosts.insert(host_key(&page.final_url));
-        } else if !cfg.offsite && !hosts.contains(&host_key(&page.final_url)) {
-            if cfg.verbose {
-                eprintln!("skipped {url}: redirected offsite to {}", page.final_url);
-            }
-            continue;
-        }
-        seen.insert(page.final_url.to_string());
         // The same page under two URLs (e.g. / and /index.html) is only counted once.
         if !bodies.insert(page.body_hash) {
             if cfg.verbose {
@@ -318,7 +386,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             *result.words.entry(w).or_default() += 1;
         }
         result.emails.extend(page.emails);
-        result.pages.push(page.final_url);
+        result.pages.push(url);
 
         if depth < cfg.depth {
             for link in page.links {
@@ -326,7 +394,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
                     continue;
                 }
                 if seen.insert(link.to_string()) {
-                    queue.push_back((link, depth + 1));
+                    queue.push_back((link, depth + 1, 0));
                 }
             }
         }

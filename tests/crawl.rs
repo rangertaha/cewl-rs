@@ -64,6 +64,7 @@ fn page(f: &Fixture, path: &str) -> Response {
             <a href="/missing">Missing</a>
             <a href="http://localhost:{port}/offsite">Elsewhere</a>
             <a href="mailto:Owner@Example.test">Mail</a>
+            <a href="/to-private"></a><a href="/to-offsite"></a>
             </body></html>"#
         ))
         .into_response(),
@@ -79,6 +80,11 @@ fn page(f: &Fixture, path: &str) -> Response {
         "/offsite" => Html("<p>offsiteword</p>").into_response(),
         "/moved" => Redirect::temporary("/redirected").into_response(),
         "/redirected" => Html("<p>redirectedword</p>").into_response(),
+        "/to-private" => Redirect::temporary("/private/hidden").into_response(),
+        "/to-offsite" => {
+            Redirect::temporary(&format!("http://localhost:{port}/offsite")).into_response()
+        }
+        "/loop" => Redirect::temporary("/loop").into_response(),
         "/notes.txt" => ([(header::CONTENT_TYPE, "text/plain")], "plaintextword").into_response(),
         _ => (StatusCode::NOT_FOUND, Html("<p>notfoundword</p>")).into_response(),
     }
@@ -344,4 +350,39 @@ async fn cli_closed_stdout_is_not_an_error() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(out.stderr.is_empty());
+}
+
+#[tokio::test]
+async fn redirects_are_checked_like_links() {
+    let f = start_server().await;
+    let r = crawl(&config(&f)).await.unwrap();
+    assert!(has(&r, "redirectedword"));
+    assert!(!has(&r, "hiddenword") && !has(&r, "offsiteword"));
+    let p = paths(&f);
+    assert!(p.contains(&"/to-private".to_string()));
+    assert!(p.contains(&"/to-offsite".to_string()));
+    // neither robots.txt nor the same host rule may be bypassed by a redirect
+    assert!(!p.contains(&"/private/hidden".to_string()), "{p:?}");
+    assert!(!p.contains(&"/offsite".to_string()), "{p:?}");
+}
+
+#[tokio::test]
+async fn redirect_loop_ends() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.start = Url::parse(&format!("http://127.0.0.1:{}/loop", f.port)).unwrap();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(r.pages.is_empty());
+    assert!(paths(&f).iter().filter(|p| *p == "/loop").count() <= 10);
+}
+
+#[tokio::test]
+async fn start_page_may_redirect_to_another_host() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 0;
+    cfg.start = Url::parse(&format!("http://127.0.0.1:{}/to-offsite", f.port)).unwrap();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "offsiteword"));
+    assert_eq!(r.pages[0].host_str(), Some("localhost"));
 }
