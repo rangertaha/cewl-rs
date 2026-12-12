@@ -36,7 +36,7 @@ jobs:
       - run: cargo audit
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked --lib --bins --test crawl
+      - run: cargo test --locked --lib --bins --test crawl --test props
       - run: cargo test --locked --test e2e
 
   coverage:
