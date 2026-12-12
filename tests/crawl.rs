@@ -320,3 +320,28 @@ async fn cli_json() {
     assert_eq!(v["words"][0]["word"], "crawler");
     assert_eq!(v["words"][0]["count"], 3);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_closed_stdout_is_not_an_error() {
+    let f = start_server().await;
+    let url = format!("http://127.0.0.1:{}/", f.port);
+    let out = tokio::task::spawn_blocking(move || {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+            .args([url.as_str(), "-d", "0"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // like `cewl-rs ... | head -0`: the reader goes away before any output
+        drop(child.stdout.take());
+        child.wait_with_output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty());
+}
