@@ -56,7 +56,7 @@ pub struct Args {
     #[arg(short, long)]
     pub email: bool,
 
-    /// Write email addresses to this file instead of stdout
+    /// Write email addresses to this file instead of stdout (implies -e)
     #[arg(long, value_name = "FILE")]
     pub email_file: Option<PathBuf>,
 

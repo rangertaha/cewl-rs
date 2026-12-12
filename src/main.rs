@@ -61,33 +61,34 @@ async fn run() -> Result<()> {
         None => Box::new(BufWriter::new(io::stdout().lock())),
     };
 
+    // --email-file implies -e; the emails then go only to that file.
+    let emails = args.email || args.email_file.is_some();
     if args.json {
-        output::write_json(&mut out, &result, args.email)?;
-        out.flush()?;
-        return Ok(());
+        output::write_json(&mut out, &result, emails && args.email_file.is_none())?;
+    } else {
+        output::write_words(&mut out, &result, args.count)?;
     }
-
-    output::write_words(&mut out, &result, args.count)?;
     out.flush()?;
     drop(out);
 
-    if args.email {
-        match &args.email_file {
-            Some(path) => {
-                let mut f = BufWriter::new(
-                    File::create(path)
-                        .with_context(|| format!("can't create {}", path.display()))?,
-                );
-                output::write_emails(&mut f, &result)?;
-                f.flush()?;
+    if !emails {
+        return Ok(());
+    }
+    match &args.email_file {
+        Some(path) => {
+            let mut f = BufWriter::new(
+                File::create(path).with_context(|| format!("can't create {}", path.display()))?,
+            );
+            output::write_emails(&mut f, &result)?;
+            f.flush()?;
+        }
+        None if args.json => {}
+        None => {
+            let mut stdout = io::stdout().lock();
+            if args.output.is_none() {
+                writeln!(stdout, "\nEmail addresses found:")?;
             }
-            None => {
-                let mut stdout = io::stdout().lock();
-                if args.output.is_none() {
-                    writeln!(stdout, "\nEmail addresses found:")?;
-                }
-                output::write_emails(&mut stdout, &result)?;
-            }
+            output::write_emails(&mut stdout, &result)?;
         }
     }
     Ok(())

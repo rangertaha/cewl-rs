@@ -90,7 +90,7 @@ jobs@harbor-coffee.test
 wholesale@harbor-coffee.test
 ```
 
-Without `-o`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file.
+Without `-o`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
 
 `-v` prints what it fetches and skips to stderr:
 

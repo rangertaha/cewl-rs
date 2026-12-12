@@ -619,3 +619,60 @@ async fn robots_txt_redirect_to_another_host_is_followed() {
     assert!(!has(&r, "privateword"));
     assert!(!log.lock().unwrap().contains(&"/private/x".to_string()));
 }
+
+fn run_cli(args: Vec<String>) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_email_file_is_written_without_e_and_with_json() {
+    let f = start_server().await;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("email-{}", f.port));
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = format!("http://127.0.0.1:{}/", f.port);
+
+    // --email-file on its own
+    let file = dir.join("plain.txt");
+    let args = vec![
+        url.clone(),
+        "-d".into(),
+        "0".into(),
+        "--email-file".into(),
+        file.to_string_lossy().into_owned(),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("owner@example.test"));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "owner@example.test\n"
+    );
+
+    // with --json the emails go to the file, not into the JSON
+    let file = dir.join("json.txt");
+    let args = vec![
+        url,
+        "-d".into(),
+        "0".into(),
+        "--json".into(),
+        "-e".into(),
+        "--email-file".into(),
+        file.to_string_lossy().into_owned(),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v.get("emails").is_none(), "{v}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "owner@example.test\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
