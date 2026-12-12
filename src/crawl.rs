@@ -254,12 +254,11 @@ async fn fetch_robots(http: &Http, throttle: &Throttle, url: &Url, user_agent: &
         if let Ok(r) = &resp
             && r.status().is_redirection()
         {
-            // Only follow redirects on the same host; anything else counts as
-            // no robots.txt.
+            // Followed even to another host (RFC 9309, 2.3.1.2); credential
+            // headers still only go to the start host. Too many redirects or
+            // no usable Location counts as no robots.txt.
             match redirect_target(r) {
-                Some(next)
-                    if redirects < MAX_ROBOTS_REDIRECTS && host_key(&next) == host_key(url) =>
-                {
+                Some(next) if redirects < MAX_ROBOTS_REDIRECTS => {
                     redirects += 1;
                     robots_url = next;
                     continue;

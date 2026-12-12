@@ -578,3 +578,44 @@ async fn credentials_stay_on_the_start_host() {
         assert!(line.contains("x-test=everywhere"), "{line}");
     }
 }
+
+#[tokio::test]
+async fn robots_txt_redirect_to_another_host_is_followed() {
+    // RFC 9309 asks crawlers to follow robots.txt redirects across hosts too.
+    let robots_host = tokio::net::TcpListener::bind("127.0.0.2:0").await.unwrap();
+    let robots_port = robots_host.local_addr().unwrap().port();
+    let app = Router::new().fallback(get(|req: Request| async move {
+        match req.uri().path() {
+            "/robots.txt" => "User-agent: *\nDisallow: /private\n".into_response(),
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    }));
+    tokio::spawn(async move { axum::serve(robots_host, app).await.unwrap() });
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = log.clone();
+    let app = Router::new().fallback(get(move |req: Request| {
+        let seen = seen.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            seen.lock().unwrap().push(path.clone());
+            match path.as_str() {
+                "/robots.txt" => {
+                    Redirect::permanent(&format!("http://127.0.0.2:{robots_port}/robots.txt"))
+                        .into_response()
+                }
+                "/" => Html(r#"<p>homeword</p><a href="/private/x">x</a>"#).into_response(),
+                _ => Html("<p>privateword</p>").into_response(),
+            }
+        }
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "homeword"));
+    assert!(!has(&r, "privateword"));
+    assert!(!log.lock().unwrap().contains(&"/private/x".to_string()));
+}
