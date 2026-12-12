@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-12
+
+### Added
+
+- Breadth first crawler with depth, page count and same host limits (`-d`, `--max-pages`, `--offsite`)
+- Honors robots.txt by default, `--ignore-robots` to skip it
+- Unicode word splitting with min/max length, lowercase and number options
+- Words sorted by frequency, with counts (`-c`) or as JSON (`--json`)
+- Email extraction from page text and mailto links (`-e`, `--email-file`)
+- Optional alt, title and meta description/keywords text (`--attrs`)
+- User agent, extra headers, proxy, TLS skip, concurrency, delay and timeout options
+- Pages with the same content under different URLs are counted once
+- Man page and shell completions (`--man`, `--completions`)
+- Debian and RPM packages and a static musl tarball
+
+[Unreleased]: https://github.com/rangertaha/cewl-rs/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/rangertaha/cewl-rs/releases/tag/v0.1.0

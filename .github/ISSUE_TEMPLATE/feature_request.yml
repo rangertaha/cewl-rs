@@ -1,0 +1,15 @@
+name: Feature request
+description: Ideas for new options or behavior
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Flags, output format, an example command
