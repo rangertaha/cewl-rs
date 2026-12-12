@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Words sorted by frequency, with counts (`-c`) or as JSON (`--json`)
 - Email extraction from page text and mailto links (`-e`, `--email-file`)
 - Optional alt, title and meta description/keywords text (`--attrs`)
-- User agent, extra headers, proxy, TLS skip, concurrency, delay and timeout options
+- User agent, extra headers, proxy (or the proxy environment variables), TLS skip, concurrency, delay and timeout options
 - Authorization and Cookie from `-H` are only sent to the start host, Proxy-Authorization only to `--proxy`
 - Pages with the same content under different URLs are counted once
 - Man page and shell completions (`--man`, `--completions`)

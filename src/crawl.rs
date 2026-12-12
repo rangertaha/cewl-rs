@@ -29,6 +29,9 @@ pub struct Config {
     pub user_agent: String,
     pub headers: Vec<String>,
     pub proxy: Option<String>,
+    /// Without `proxy`, use the proxy environment variables (HTTP_PROXY,
+    /// HTTPS_PROXY, ALL_PROXY, NO_PROXY).
+    pub env_proxy: bool,
     pub insecure: bool,
     pub timeout: Duration,
     pub verbose: bool,
@@ -49,6 +52,7 @@ impl Config {
             user_agent: default_user_agent(),
             headers: Vec::new(),
             proxy: None,
+            env_proxy: true,
             insecure: false,
             timeout: Duration::from_secs(10),
             verbose: false,
@@ -216,6 +220,9 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
             eprintln!("warning: Proxy-Authorization is only sent to a --proxy, ignoring it");
         }
         (None, None) => {}
+    }
+    if cfg.proxy.is_none() && !cfg.env_proxy {
+        builder = builder.no_proxy();
     }
     Ok(builder.build()?)
 }

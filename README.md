@@ -149,6 +149,8 @@ Other options:
 
 Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
 
+Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables (or their lowercase forms) are used, like curl does. Only http and https proxies are supported.
+
 Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
 
 ## Compared with CeWL

@@ -11,6 +11,9 @@ BIN="${1:-$ROOT/target/release/cewl-rs}"
 PAGES="${2:-300}"
 SITE="$ROOT/tests/fixtures/site"
 
+# curl, cewl and cewl-rs all honour proxy variables; keep every request local.
+unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy
+
 command -v cewl >/dev/null || { echo "cewl is not installed"; exit 1; }
 [ -x "$BIN" ] || { echo "build cewl-rs first: cargo build --release"; exit 1; }
 

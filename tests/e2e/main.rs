@@ -7,6 +7,30 @@ mod server;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Proxy environment variables, which reqwest (and cewl) would honour.
+/// Removed from every command so requests only go to the local fixture server.
+const PROXY_VARS: &[&str] = &[
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
+fn without_proxy(mut cmd: Command) -> Command {
+    for v in PROXY_VARS {
+        cmd.env_remove(v);
+    }
+    cmd
+}
+
+fn command() -> Command {
+    without_proxy(Command::new(env!("CARGO_BIN_EXE_cewl-rs")))
+}
+
 fn expected(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/e2e/expected")
@@ -15,10 +39,7 @@ fn expected(name: &str) -> String {
 }
 
 fn run(args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
-        .args(args)
-        .output()
-        .unwrap();
+    let out = command().args(args).output().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -132,10 +153,7 @@ fn json() {
 }
 
 fn run_full(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
-        .args(args)
-        .output()
-        .unwrap()
+    command().args(args).output().unwrap()
 }
 
 #[test]

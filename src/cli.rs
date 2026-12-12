@@ -78,7 +78,8 @@ pub struct Args {
     #[arg(short = 'H', long = "header", value_name = "HEADER", value_parser = check_header)]
     pub headers: Vec<String>,
 
-    /// HTTP or HTTPS proxy URL, e.g. http://127.0.0.1:8080
+    /// HTTP or HTTPS proxy URL, e.g. http://127.0.0.1:8080. Without it the
+    /// HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY variables are used
     #[arg(long, value_parser = check_proxy)]
     pub proxy: Option<String>,
 

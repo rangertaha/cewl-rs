@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use crate::{run, server};
+use crate::{run, server, without_proxy};
 
 fn cewl_installed() -> bool {
     Command::new("cewl").arg("--help").output().is_ok()
@@ -29,7 +29,7 @@ fn same_words_as_cewl() {
     let site = server::start();
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cewl");
     std::fs::create_dir_all(&dir).unwrap();
-    let out = Command::new("cewl")
+    let out = without_proxy(Command::new("cewl"))
         .args(["-d", "2", "-m", "3", &site.url])
         .current_dir(&dir)
         .output()

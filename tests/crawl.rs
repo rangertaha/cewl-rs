@@ -8,8 +8,35 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
-use cewl_rs::crawl::{Config, CrawlResult, crawl};
+use cewl_rs::crawl::{Config, CrawlResult};
 use url::Url;
+
+/// Proxy environment variables, which reqwest honours. Removed from the
+/// commands run here, and ignored by [`crawl`], so nothing leaves 127.0.0.x.
+const PROXY_VARS: &[&str] = &[
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
+async fn crawl(cfg: &Config) -> anyhow::Result<CrawlResult> {
+    let mut cfg = cfg.clone();
+    cfg.env_proxy = false;
+    cewl_rs::crawl::crawl(&cfg).await
+}
+
+fn command() -> std::process::Command {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"));
+    for v in PROXY_VARS {
+        cmd.env_remove(v);
+    }
+    cmd
+}
 
 struct Hit {
     path: String,
@@ -308,14 +335,9 @@ async fn cli_writes_counts_and_emails() {
         "-o".into(),
         words_file.to_string_lossy().into_owned(),
     ];
-    let out = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
-            .args(args)
-            .output()
-            .unwrap()
-    })
-    .await
-    .unwrap();
+    let out = tokio::task::spawn_blocking(move || command().args(args).output().unwrap())
+        .await
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -337,7 +359,7 @@ async fn cli_json() {
     let f = start_server().await;
     let url = format!("http://127.0.0.1:{}/", f.port);
     let out = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+        command()
             .args([url.as_str(), "-d", "0", "--json"])
             .output()
             .unwrap()
@@ -356,7 +378,7 @@ async fn cli_closed_stdout_is_not_an_error() {
     let f = start_server().await;
     let url = format!("http://127.0.0.1:{}/", f.port);
     let out = tokio::task::spawn_blocking(move || {
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+        let mut child = command()
             .args([url.as_str(), "-d", "0"])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -493,7 +515,7 @@ async fn cli_warns_when_robots_txt_fails() {
     });
     let url = format!("http://127.0.0.1:{port}/");
     let out = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+        command()
             .args([url.as_str(), "-d", "0", "--timeout", "1"])
             .output()
             .unwrap()
@@ -630,10 +652,7 @@ async fn robots_txt_redirect_to_another_host_is_followed() {
 }
 
 fn run_cli(args: Vec<String>) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
-        .args(args)
-        .output()
-        .unwrap()
+    command().args(args).output().unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -942,5 +961,31 @@ async fn cli_verbose_reports_redirects_and_cut_off_pages() {
     assert!(
         stderr.contains("/: only read the first 10485760 bytes"),
         "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_uses_proxy_environment_variables() {
+    let (port, log) = start_fake_proxy().await;
+    let out = tokio::task::spawn_blocking(move || {
+        command()
+            .env("HTTP_PROXY", format!("http://127.0.0.1:{port}"))
+            .args(["http://127.0.0.2:9/", "-d", "0"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "proxiedword\n");
+    let log = log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("GET http://127.0.0.2:9/ ")),
+        "{log:?}"
     );
 }
