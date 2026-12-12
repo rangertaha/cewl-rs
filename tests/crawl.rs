@@ -1,0 +1,322 @@
+//! Crawls fixture pages served by a local axum server on 127.0.0.1.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::get;
+use cewl_rs::crawl::{Config, CrawlResult, crawl};
+use url::Url;
+
+struct Hit {
+    path: String,
+    user_agent: String,
+    x_test: Option<String>,
+}
+
+#[derive(Clone)]
+struct Fixture {
+    port: u16,
+    log: Arc<Mutex<Vec<Hit>>>,
+}
+
+async fn record(State(f): State<Fixture>, req: Request) -> Response {
+    let ua = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let extra = req
+        .headers()
+        .get("x-test")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let path = req.uri().path().to_string();
+    f.log.lock().unwrap().push(Hit {
+        path: path.clone(),
+        user_agent: ua,
+        x_test: extra,
+    });
+    page(&f, &path)
+}
+
+fn page(f: &Fixture, path: &str) -> Response {
+    let port = f.port;
+    match path {
+        "/robots.txt" => "User-agent: *\nDisallow: /private/\n".into_response(),
+        "/" => Html(format!(
+            r#"<!doctype html><html><head><title>Fixture Home</title>
+            <meta name="description" content="Metadescription words">
+            <style>.hidden {{ color: stylecolor; }}</style>
+            <script>var secretscript = "scriptword";</script></head>
+            <body><h1>Welcome to the wordlist fixture</h1>
+            <p>Welcome again, crawler testing crawler testing crawler.</p>
+            <img src="/cat.png" alt="Kitten picture">
+            <a href="/about">About us</a>
+            <a href="/private/hidden">Hidden</a>
+            <a href="/level1">Level one</a>
+            <a href="/notes.txt">Notes</a>
+            <a href="/moved">Moved</a>
+            <a href="/missing">Missing</a>
+            <a href="http://localhost:{port}/offsite">Elsewhere</a>
+            <a href="mailto:Owner@Example.test">Mail</a>
+            </body></html>"#
+        ))
+        .into_response(),
+        "/about" => Html(
+            "<p>About page. Contact team@example.test for café naïve résumé info.</p>
+             <p>Room 101 opened in 2024.</p>",
+        )
+        .into_response(),
+        "/level1" => Html(r#"<p>levelonetext</p><a href="/level2">next</a>"#).into_response(),
+        "/level2" => Html(r#"<p>leveltwotext</p><a href="/level3">next</a>"#).into_response(),
+        "/level3" => Html("<p>levelthreetext</p>").into_response(),
+        "/private/hidden" => Html("<p>hiddenword</p>").into_response(),
+        "/offsite" => Html("<p>offsiteword</p>").into_response(),
+        "/moved" => Redirect::temporary("/redirected").into_response(),
+        "/redirected" => Html("<p>redirectedword</p>").into_response(),
+        "/notes.txt" => ([(header::CONTENT_TYPE, "text/plain")], "plaintextword").into_response(),
+        _ => (StatusCode::NOT_FOUND, Html("<p>notfoundword</p>")).into_response(),
+    }
+}
+
+async fn start_server() -> Fixture {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = Fixture {
+        port: listener.local_addr().unwrap().port(),
+        log: Arc::default(),
+    };
+    let app = Router::new()
+        .fallback(get(record))
+        .with_state(fixture.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    fixture
+}
+
+fn config(f: &Fixture) -> Config {
+    Config::new(Url::parse(&format!("http://127.0.0.1:{}/", f.port)).unwrap())
+}
+
+fn has(r: &CrawlResult, w: &str) -> bool {
+    r.words.contains_key(w)
+}
+
+fn paths(f: &Fixture) -> Vec<String> {
+    f.log
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|h| h.path.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn default_crawl() {
+    let f = start_server().await;
+    let r = crawl(&config(&f)).await.unwrap();
+
+    assert!(has(&r, "Welcome") && has(&r, "Fixture") && has(&r, "About"));
+    assert_eq!(r.words["crawler"], 3);
+    assert_eq!(r.words["Welcome"], 2);
+    assert!(has(&r, "levelonetext") && has(&r, "leveltwotext"));
+    assert!(
+        !has(&r, "levelthreetext"),
+        "depth 2 should stop before level3"
+    );
+    assert!(has(&r, "redirectedword"));
+    assert!(has(&r, "café") && has(&r, "naïve") && has(&r, "résumé"));
+
+    for w in [
+        "scriptword",
+        "secretscript",
+        "stylecolor",
+        "hiddenword",
+        "offsiteword",
+        "plaintextword",
+        "notfoundword",
+        "Kitten",
+        "Metadescription",
+        "101",
+        "2024",
+    ] {
+        assert!(!has(&r, w), "unexpected word {w}");
+    }
+
+    let p = paths(&f);
+    assert_eq!(p[0], "/robots.txt");
+    assert_eq!(p.iter().filter(|x| *x == "/robots.txt").count(), 1);
+    assert!(!p.contains(&"/private/hidden".to_string()));
+}
+
+#[tokio::test]
+async fn depth_zero_fetches_only_start_page() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 0;
+    let r = crawl(&cfg).await.unwrap();
+    assert_eq!(r.pages.len(), 1);
+    assert!(has(&r, "Welcome") && has(&r, "About"));
+    assert!(!has(&r, "levelonetext"));
+}
+
+#[tokio::test]
+async fn deeper_depth() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 3;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "levelthreetext"));
+}
+
+#[tokio::test]
+async fn ignore_robots() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.robots = false;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "hiddenword"));
+    assert!(!paths(&f).contains(&"/robots.txt".to_string()));
+}
+
+#[tokio::test]
+async fn offsite_links() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.offsite = true;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "offsiteword"));
+}
+
+#[tokio::test]
+async fn attrs_and_word_options() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.attrs = true;
+    cfg.words.lowercase = true;
+    cfg.words.with_numbers = true;
+    cfg.words.min_len = 4;
+    cfg.words.max_len = Some(8);
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "kitten"));
+    // longer than the max length
+    assert!(!has(&r, "metadescription"));
+    assert!(has(&r, "picture") && has(&r, "words"));
+    assert!(has(&r, "2024") && !has(&r, "101"));
+    assert_eq!(r.words["welcome"], 2);
+    assert!(r.words.keys().all(|w| (4..=8).contains(&w.chars().count())));
+    assert!(r.words.keys().all(|w| w.to_lowercase() == *w));
+}
+
+#[tokio::test]
+async fn emails() {
+    let f = start_server().await;
+    let r = crawl(&config(&f)).await.unwrap();
+    let emails: Vec<_> = r.emails.iter().map(String::as_str).collect();
+    assert_eq!(emails, ["owner@example.test", "team@example.test"]);
+}
+
+#[tokio::test]
+async fn max_pages() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.max_pages = Some(2);
+    let r = crawl(&cfg).await.unwrap();
+    assert_eq!(r.pages.len(), 2);
+    assert_eq!(paths(&f).iter().filter(|p| *p != "/robots.txt").count(), 2);
+}
+
+#[tokio::test]
+async fn user_agent_and_headers() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 0;
+    cfg.user_agent = "TestAgent/9".into();
+    cfg.headers = vec!["X-Test: hello".into()];
+    crawl(&cfg).await.unwrap();
+    let log = f.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .all(|h| h.user_agent == "TestAgent/9" && h.x_test.as_deref() == Some("hello"))
+    );
+}
+
+#[tokio::test]
+async fn delay_spaces_requests() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 0;
+    cfg.robots = true;
+    cfg.delay = Duration::from_millis(300);
+    let t = Instant::now();
+    crawl(&cfg).await.unwrap();
+    // robots.txt plus the start page
+    assert!(t.elapsed() >= Duration::from_millis(300));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_writes_counts_and_emails() {
+    let f = start_server().await;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cli-{}", f.port));
+    std::fs::create_dir_all(&dir).unwrap();
+    let words_file = dir.join("words.txt");
+    let emails_file = dir.join("emails.txt");
+    let url = format!("http://127.0.0.1:{}/", f.port);
+
+    let args = vec![
+        url,
+        "-d".into(),
+        "1".into(),
+        "-c".into(),
+        "--lowercase".into(),
+        "-e".into(),
+        "--email-file".into(),
+        emails_file.to_string_lossy().into_owned(),
+        "-o".into(),
+        words_file.to_string_lossy().into_owned(),
+    ];
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+            .args(args)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+
+    let words = std::fs::read_to_string(&words_file).unwrap();
+    let mut lines = words.lines();
+    assert_eq!(lines.next(), Some("crawler, 3"));
+    assert!(words.lines().any(|l| l == "welcome, 2"));
+    let emails = std::fs::read_to_string(&emails_file).unwrap();
+    assert_eq!(emails, "owner@example.test\nteam@example.test\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_json() {
+    let f = start_server().await;
+    let url = format!("http://127.0.0.1:{}/", f.port);
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+            .args([url.as_str(), "-d", "0", "--json"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["pages"], 1);
+    assert_eq!(v["words"][0]["word"], "crawler");
+    assert_eq!(v["words"][0]["count"], 3);
+}
