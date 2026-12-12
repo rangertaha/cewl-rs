@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -54,7 +55,10 @@ impl Config {
 }
 
 pub fn default_user_agent() -> String {
-    format!("cewl-rs/{}", env!("CARGO_PKG_VERSION"))
+    format!(
+        "cewl-rs/{} (+https://github.com/rangertaha/cewl-rs)",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +70,7 @@ pub struct CrawlResult {
 
 struct PageData {
     final_url: Url,
+    body_hash: u64,
     words: Vec<String>,
     emails: Vec<String>,
     links: Vec<Url>,
@@ -98,6 +103,12 @@ impl Throttle {
 }
 
 pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
+    // ring builds fast and links statically on musl. It lacks post-quantum key
+    // exchange, which doesn't matter for this tool. Errors only if a provider
+    // is already installed.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let mut headers = HeaderMap::new();
     for h in &cfg.headers {
         let (name, value) = h
@@ -194,6 +205,9 @@ async fn fetch_page(
         return Ok(Outcome::Skipped(format!("content type {content_type}")));
     }
     let body = resp.text().await?;
+    let mut hasher = DefaultHasher::new();
+    body.hash(&mut hasher);
+    let body_hash = hasher.finish();
 
     let page = extract::parse_html(&body, &final_url, attrs);
     let words = page
@@ -203,6 +217,7 @@ async fn fetch_page(
         .collect();
     Ok(Outcome::Page(PageData {
         final_url,
+        body_hash,
         words,
         emails: page.emails,
         links: page.links,
@@ -227,6 +242,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
     let mut robots: HashMap<String, Robots> = HashMap::new();
     let mut inflight = JoinSet::new();
     let mut started = 0usize;
+    let mut bodies: HashSet<u64> = HashSet::new();
     let mut result = CrawlResult::default();
 
     loop {
@@ -290,6 +306,13 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             continue;
         }
         seen.insert(page.final_url.to_string());
+        // The same page under two URLs (e.g. / and /index.html) is only counted once.
+        if !bodies.insert(page.body_hash) {
+            if cfg.verbose {
+                eprintln!("skipped {url}: same content as an earlier page");
+            }
+            continue;
+        }
 
         for w in page.words {
             *result.words.entry(w).or_default() += 1;

@@ -2,6 +2,7 @@
 name = "cewl-rs"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Crawl a website and build a wordlist from its text"
 license = "MIT"
 repository = "https://github.com/rangertaha/cewl-rs"
@@ -12,7 +13,10 @@ categories = ["command-line-utilities"]
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "charset", "gzip"] }
+clap_complete = "4.6.12"
+clap_mangen = "0.3.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "charset", "gzip"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 scraper = "0.29.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -23,3 +27,11 @@ url = "2.5.9"
 [dev-dependencies]
 axum = "0.8.9"
 tokio = { version = "1.54.2", features = ["net", "rt-multi-thread", "macros"] }
+
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"
+
+[profile.release]
+strip = true
+
