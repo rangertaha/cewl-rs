@@ -911,6 +911,59 @@ async fn redirect_without_location_is_skipped() {
 }
 
 #[tokio::test]
+async fn unusable_redirect_locations_are_skipped() {
+    for location in [
+        // not visible ASCII, so not a usable header value
+        &b"/caf\xe9"[..],
+        // can't be parsed as a URL
+        b"http://[bad/",
+        // not http(s)
+        b"mailto:a@example.test",
+    ] {
+        let mut resp = b"HTTP/1.1 302 Found\r\nLocation: ".to_vec();
+        resp.extend_from_slice(location);
+        resp.extend_from_slice(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let resp: &'static [u8] = resp.leak();
+        let (port, log) = start_raw_server(resp).await;
+        let args = vec![
+            format!("http://127.0.0.1:{port}/"),
+            "--ignore-robots".into(),
+        ];
+        let out = tokio::task::spawn_blocking(move || run_cli(args))
+            .await
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("without a usable Location"), "{stderr}");
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+}
+
+/// Answers every request with `resp` and logs the request lines.
+async fn start_raw_server(resp: &'static [u8]) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = log.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut req = [0u8; 4096];
+                let n = sock.read(&mut req).await.unwrap_or(0);
+                let first = String::from_utf8_lossy(&req[..n]);
+                seen.lock()
+                    .unwrap()
+                    .push(first.lines().next().unwrap_or_default().to_string());
+                let _ = sock.write_all(resp).await;
+            });
+        }
+    });
+    (port, log)
+}
+
+#[tokio::test]
 async fn long_redirect_chains_are_cut_off() {
     let f = start_server().await;
     let mut cfg = config(&f);
