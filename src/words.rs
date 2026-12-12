@@ -40,13 +40,15 @@ pub fn tokenize(text: &str, opts: &WordOptions) -> Vec<String> {
     for token in text.unicode_words() {
         for part in token.split(|c: char| c.is_ascii_punctuation() && c != '\'') {
             let part = part.trim_matches(|c| c == '\'' || c == '\u{2019}');
-            if part.is_empty() || !opts.keep(part) {
-                continue;
-            }
-            if opts.lowercase {
-                out.push(part.to_lowercase());
+            // Lowercase first: it can change the length ("İ" becomes "i̇"),
+            // and the length limits apply to the word that is printed.
+            let word = if opts.lowercase {
+                part.to_lowercase()
             } else {
-                out.push(part.to_string());
+                part.to_string()
+            };
+            if !word.is_empty() && opts.keep(&word) {
+                out.push(word);
             }
         }
     }
@@ -113,6 +115,24 @@ mod tests {
             tokenize("Straße ÉCOLE Rust", &o),
             ["straße", "école", "rust"]
         );
+    }
+
+    #[test]
+    fn length_limits_apply_to_the_lowercased_word() {
+        // "İ" lowercases to "i" plus a combining dot, two chars
+        let o = WordOptions {
+            min_len: 1,
+            max_len: Some(5),
+            lowercase: true,
+            ..opts()
+        };
+        assert_eq!(tokenize("İSTAN İZMİR KÖY", &o), ["köy"]);
+        let o = WordOptions {
+            min_len: 6,
+            max_len: None,
+            ..o
+        };
+        assert_eq!(tokenize("İZMİR", &o), ["i\u{307}zmi\u{307}r"]);
     }
 
     #[test]
