@@ -90,49 +90,30 @@ mod tests {
         assert!(v.get("emails").is_none());
     }
 
-    /// A writer that fails after `room` bytes, like a full disk.
-    struct Full {
-        room: usize,
-    }
-
-    impl Write for Full {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            if self.room == 0 {
-                return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
-            }
-            let n = buf.len().min(self.room);
-            self.room -= n;
-            Ok(n)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn write_errors_are_returned() {
+        use std::io::ErrorKind::WriteZero;
         let r = result();
+        // writing to a fixed-size buffer fails once it is full, like a full disk
         for room in [0, 3] {
-            let kind = |e: std::io::Error| e.kind();
-            assert_eq!(
-                write_words(&mut Full { room }, &r, false).map_err(kind),
-                Err(std::io::ErrorKind::StorageFull)
-            );
-            assert_eq!(
-                write_words(&mut Full { room }, &r, true).map_err(kind),
-                Err(std::io::ErrorKind::StorageFull)
-            );
-            assert_eq!(
-                write_emails(&mut Full { room }, &r).map_err(kind),
-                Err(std::io::ErrorKind::StorageFull)
-            );
-            assert!(write_json(&mut Full { room }, &r, true).is_err());
+            let mut buf = vec![0u8; room];
+            let err = write_words(&mut &mut buf[..], &r, false).unwrap_err();
+            assert_eq!(err.kind(), WriteZero);
+            let err = write_words(&mut &mut buf[..], &r, true).unwrap_err();
+            assert_eq!(err.kind(), WriteZero);
+            let err = write_emails(&mut &mut buf[..], &r).unwrap_err();
+            assert_eq!(err.kind(), WriteZero);
+            let err = write_json(&mut &mut buf[..], &r, true).unwrap_err();
+            assert_eq!(err.kind(), WriteZero);
         }
         // the JSON itself fits, the final newline doesn't
-        let mut buf = Vec::new();
-        write_json(&mut buf, &r, false).unwrap();
-        let room = buf.len() - 1;
-        assert!(write_json(&mut Full { room }, &r, false).is_err());
+        let mut json = Vec::new();
+        write_json(&mut json, &r, false).unwrap();
+        let mut buf = vec![0u8; json.len() - 1];
+        let err = write_json(&mut &mut buf[..], &r, false).unwrap_err();
+        assert_eq!(err.kind(), WriteZero);
+        let mut buf = vec![0u8; json.len()];
+        write_json(&mut &mut buf[..], &r, false).unwrap();
+        assert_eq!(buf, json);
     }
 }
