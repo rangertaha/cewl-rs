@@ -2,6 +2,13 @@ use scraper::{ElementRef, Html, Node};
 use url::Url;
 
 const SKIP_TAGS: &[&str] = &["script", "style", "template", "noscript"];
+/// Elements that sit inside a line of text. Text on either side of them is
+/// joined, so `Hel<b>lo</b>` gives "Hello"; any other element breaks the text.
+const INLINE_TAGS: &[&str] = &[
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins",
+    "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time",
+    "tt", "u", "var", "wbr",
+];
 const LINK_ATTRS: &[(&str, &str)] = &[
     ("a", "href"),
     ("area", "href"),
@@ -28,7 +35,9 @@ pub fn parse_html(body: &str, page_url: &Url, attrs: bool) -> Page {
         .and_then(|b| page_url.join(b.attr("href")?).ok())
         .unwrap_or_else(|| page_url.clone());
 
-    walk(doc.root_element(), &base, attrs, &mut page);
+    let mut line = String::new();
+    walk(doc.root_element(), &base, attrs, &mut page, &mut line);
+    flush(&mut line, &mut page);
 
     let mut emails: Vec<String> = page.text.iter().flat_map(|t| find_emails(t)).collect();
     emails.append(&mut page.emails);
@@ -38,8 +47,21 @@ pub fn parse_html(body: &str, page_url: &Url, attrs: bool) -> Page {
     page
 }
 
-fn walk(el: ElementRef, base: &Url, attrs: bool, page: &mut Page) {
+/// Moves the text gathered so far into `page.text`.
+fn flush(line: &mut String, page: &mut Page) {
+    let t = line.trim();
+    if !t.is_empty() {
+        page.text.push(t.to_string());
+    }
+    line.clear();
+}
+
+fn walk(el: ElementRef, base: &Url, attrs: bool, page: &mut Page, line: &mut String) {
     let name = el.value().name();
+    let inline = INLINE_TAGS.contains(&name);
+    if !inline {
+        flush(line, page);
+    }
     if SKIP_TAGS.contains(&name) {
         return;
     }
@@ -70,19 +92,17 @@ fn walk(el: ElementRef, base: &Url, attrs: bool, page: &mut Page) {
 
     for child in el.children() {
         match child.value() {
-            Node::Text(t) => {
-                let t = t.trim();
-                if !t.is_empty() {
-                    page.text.push(t.to_string());
-                }
-            }
+            Node::Text(t) => line.push_str(t),
             Node::Element(_) => {
                 if let Some(child_el) = ElementRef::wrap(child) {
-                    walk(child_el, base, attrs, page);
+                    walk(child_el, base, attrs, page, line);
                 }
             }
             _ => {}
         }
+    }
+    if !inline {
+        flush(line, page);
     }
 }
 
@@ -159,7 +179,19 @@ mod tests {
             <script>var hidden = "secret";</script></head>
             <body><p>Visible <b>text</b></p><noscript>enable js</noscript></body></html>"#;
         let page = parse_html(html, &url(), false);
-        assert_eq!(page.text, ["Title here", "Visible", "text"]);
+        assert_eq!(page.text, ["Title here", "Visible text"]);
+    }
+
+    #[test]
+    fn inline_tags_dont_split_words() {
+        let html = r#"<p>Hel<b>lo</b> <span>wor</span>ld<br>next</p><div>block</div>
+            <p>Mail me@<i>example.test</i></p>"#;
+        let page = parse_html(html, &url(), false);
+        assert_eq!(
+            page.text,
+            ["Hello world", "next", "block", "Mail me@example.test"]
+        );
+        assert_eq!(page.emails, ["me@example.test"]);
     }
 
     #[test]
