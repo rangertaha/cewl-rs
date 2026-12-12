@@ -97,53 +97,74 @@ fn flush(line: &mut String, page: &mut Page) {
     line.clear();
 }
 
-fn walk(el: ElementRef, base: &Url, attrs: bool, page: &mut Page, line: &mut String) {
-    let name = el.value().name();
-    let inline = INLINE_TAGS.contains(&name);
-    if !inline {
-        flush(line, page);
-    }
-    if SKIP_TAGS.contains(&name) {
-        return;
-    }
+enum Step<'a> {
+    Open(ElementRef<'a>),
+    Text(&'a str),
+    Close { inline: bool },
+}
 
-    for (tag, attr) in LINK_ATTRS {
-        if name == *tag
-            && let Some(href) = el.attr(attr)
-        {
-            push_link(href, base, page);
-        }
-    }
-
-    if attrs {
-        for a in ["alt", "title"] {
-            if let Some(v) = el.attr(a) {
-                page.text.push(v.to_string());
+/// Walks the tree in document order. Uses its own stack rather than
+/// recursion, so a page nested many thousands of levels deep can't overflow
+/// the thread's stack.
+fn walk(root: ElementRef, base: &Url, attrs: bool, page: &mut Page, line: &mut String) {
+    let mut stack = vec![Step::Open(root)];
+    while let Some(step) = stack.pop() {
+        let el = match step {
+            Step::Open(el) => el,
+            Step::Text(t) => {
+                line.push_str(t);
+                continue;
             }
+            Step::Close { inline } => {
+                if !inline {
+                    flush(line, page);
+                }
+                continue;
+            }
+        };
+        let name = el.value().name();
+        let inline = INLINE_TAGS.contains(&name);
+        if !inline {
+            flush(line, page);
         }
-        if name == "meta" {
-            let meta_name = el.attr("name").unwrap_or_default().to_ascii_lowercase();
-            if (meta_name == "description" || meta_name == "keywords")
-                && let Some(content) = el.attr("content")
+        if SKIP_TAGS.contains(&name) {
+            continue;
+        }
+
+        for (tag, attr) in LINK_ATTRS {
+            if name == *tag
+                && let Some(href) = el.attr(attr)
             {
-                page.text.push(content.to_string());
+                push_link(href, base, page);
             }
         }
-    }
 
-    for child in el.children() {
-        match child.value() {
-            Node::Text(t) => line.push_str(t),
-            Node::Element(_) => {
-                if let Some(child_el) = ElementRef::wrap(child) {
-                    walk(child_el, base, attrs, page, line);
+        if attrs {
+            for a in ["alt", "title"] {
+                if let Some(v) = el.attr(a) {
+                    page.text.push(v.to_string());
                 }
             }
-            _ => {}
+            if name == "meta" {
+                let meta_name = el.attr("name").unwrap_or_default().to_ascii_lowercase();
+                if (meta_name == "description" || meta_name == "keywords")
+                    && let Some(content) = el.attr("content")
+                {
+                    page.text.push(content.to_string());
+                }
+            }
         }
-    }
-    if !inline {
-        flush(line, page);
+
+        // Text is added when its node is reached, so text nodes and child
+        // elements go on the stack together, last child first.
+        stack.push(Step::Close { inline });
+        for child in el.children().rev() {
+            if let Node::Text(t) = child.value() {
+                stack.push(Step::Text(t));
+            } else if let Some(child_el) = ElementRef::wrap(child) {
+                stack.push(Step::Open(child_el));
+            }
+        }
     }
 }
 
@@ -247,6 +268,14 @@ mod tests {
         let bom = b"\xef\xbb\xbf<meta charset=latin1><p>gar\xc3\xa7on</p>";
         assert!(decode_html(bom, "text/html; charset=latin1").contains("garçon"));
         assert!(decode_html(b"<meta charset=utf-16><p>x</p>", "").contains("<p>x</p>"));
+    }
+
+    #[test]
+    fn deeply_nested_page_does_not_overflow_the_stack() {
+        let html = format!("{}deep words<a href=\"/x\">x</a>", "<span>".repeat(100_000));
+        let page = parse_html(&html, &url(), false);
+        assert_eq!(page.text, ["deep wordsx"]);
+        assert_eq!(page.links[0].as_str(), "http://example.test/x");
     }
 
     #[test]
