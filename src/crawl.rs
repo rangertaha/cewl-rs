@@ -125,6 +125,51 @@ pub fn parse_header(h: &str) -> Result<(HeaderName, HeaderValue)> {
     Ok((name, value))
 }
 
+/// Headers that carry credentials. Like curl and browsers, these are only sent
+/// to the start host, never to another host after a redirect or offsite link.
+const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization"];
+
+fn is_credential(name: &HeaderName) -> bool {
+    CREDENTIAL_HEADERS.contains(&name.as_str())
+}
+
+/// The client plus the -H credential headers, which are added per request
+/// only for the start host.
+#[derive(Clone)]
+struct Http {
+    client: reqwest::Client,
+    credentials: HeaderMap,
+    start_host: (String, Option<u16>),
+}
+
+impl Http {
+    fn new(cfg: &Config) -> Result<Self> {
+        let mut credentials = HeaderMap::new();
+        for h in &cfg.headers {
+            let (name, value) = parse_header(h)?;
+            if is_credential(&name) {
+                credentials.append(name, value);
+            }
+        }
+        Ok(Self {
+            client: build_client(cfg)?,
+            credentials,
+            start_host: (host_key(&cfg.start), cfg.start.port_or_known_default()),
+        })
+    }
+
+    fn get(&self, url: &Url) -> reqwest::RequestBuilder {
+        let req = self.client.get(url.clone());
+        if (host_key(url), url.port_or_known_default()) == self.start_host {
+            req.headers(self.credentials.clone())
+        } else {
+            req
+        }
+    }
+}
+
+/// Builds the HTTP client. Credential headers from `-H` are left out; see
+/// [`CREDENTIAL_HEADERS`].
 pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
     // ring builds fast and links statically on musl. It lacks post-quantum key
     // exchange, which doesn't matter for this tool. Errors only if a provider
@@ -135,7 +180,9 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
     let mut headers = HeaderMap::new();
     for h in &cfg.headers {
         let (name, value) = parse_header(h)?;
-        headers.append(name, value);
+        if !is_credential(&name) {
+            headers.append(name, value);
+        }
     }
 
     let mut builder = reqwest::Client::builder()
@@ -196,19 +243,14 @@ fn robots_path(url: &Url) -> String {
     }
 }
 
-async fn fetch_robots(
-    client: &reqwest::Client,
-    throttle: &Throttle,
-    url: &Url,
-    user_agent: &str,
-) -> Robots {
+async fn fetch_robots(http: &Http, throttle: &Throttle, url: &Url, user_agent: &str) -> Robots {
     let Ok(mut robots_url) = url.join("/robots.txt") else {
         return Robots::allow_all();
     };
     let mut redirects = 0;
     loop {
         throttle.wait().await;
-        let resp = client.get(robots_url.clone()).send().await;
+        let resp = http.get(&robots_url).send().await;
         if let Ok(r) = &resp
             && r.status().is_redirection()
         {
@@ -257,14 +299,14 @@ async fn robots_from_response(
 }
 
 async fn fetch_page(
-    client: reqwest::Client,
+    http: Http,
     throttle: Arc<Throttle>,
     url: Url,
     attrs: bool,
     opts: WordOptions,
 ) -> Result<Outcome> {
     throttle.wait().await;
-    let resp = client.get(url.clone()).send().await?;
+    let resp = http.get(&url).send().await?;
     let status = resp.status();
     if status.is_redirection() {
         return Ok(match redirect_target(&resp) {
@@ -310,7 +352,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
     if !matches!(cfg.start.scheme(), "http" | "https") {
         bail!("only http and https URLs are supported");
     }
-    let client = build_client(cfg)?;
+    let http = Http::new(cfg)?;
     let throttle = Arc::new(Throttle {
         delay: cfg.delay,
         next: Mutex::new(Instant::now()),
@@ -338,7 +380,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             if cfg.robots {
                 let key = origin_key(&url);
                 if !robots.contains_key(&key) {
-                    let r = fetch_robots(&client, &throttle, &url, &cfg.user_agent).await;
+                    let r = fetch_robots(&http, &throttle, &url, &cfg.user_agent).await;
                     robots.insert(key.clone(), r);
                 }
                 if !robots[&key].allowed(&robots_path(&url)) {
@@ -353,7 +395,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             }
             started += 1;
             let task = fetch_page(
-                client.clone(),
+                http.clone(),
                 throttle.clone(),
                 url.clone(),
                 cfg.attrs,

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Email extraction from page text and mailto links (`-e`, `--email-file`)
 - Optional alt, title and meta description/keywords text (`--attrs`)
 - User agent, extra headers, proxy, TLS skip, concurrency, delay and timeout options
+- Authorization, Cookie and Proxy-Authorization from `-H` are only sent to the start host
 - Pages with the same content under different URLs are counted once
 - Man page and shell completions (`--man`, `--completions`)
 - Debian and RPM packages and a static musl tarball

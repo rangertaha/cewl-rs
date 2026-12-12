@@ -507,3 +507,74 @@ async fn start_url_fragment_is_ignored() {
     assert_eq!(paths(&f).iter().filter(|p| *p == "/").count(), 1);
     assert_eq!(r.pages[0].fragment(), None);
 }
+
+/// Logs the headers of each request; redirects `/` on 127.0.0.1 to the
+/// other address and links to it from `/page`.
+async fn start_header_logger(addr: &str, other: Option<String>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind(format!("{addr}:0"))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = log.clone();
+    let app = Router::new().fallback(get(move |req: Request| {
+        let seen = seen.clone();
+        let other = other.clone();
+        async move {
+            let h = req.headers();
+            let mut line = req.uri().path().to_string();
+            for name in ["authorization", "cookie", "proxy-authorization", "x-test"] {
+                if let Some(v) = h.get(name) {
+                    line.push_str(&format!(" {name}={}", v.to_str().unwrap()));
+                }
+            }
+            seen.lock().unwrap().push(line);
+            match (req.uri().path(), other) {
+                ("/robots.txt", _) => "".into_response(),
+                ("/", Some(o)) => Redirect::temporary(&format!("{o}/")).into_response(),
+                ("/page", Some(o)) => {
+                    Html(format!(r#"<p>startword</p><a href="{o}/">x</a>"#)).into_response()
+                }
+                _ => Html("<p>otherword</p>").into_response(),
+            }
+        }
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, log)
+}
+
+#[tokio::test]
+async fn credentials_stay_on_the_start_host() {
+    let (other_port, other_log) = start_header_logger("127.0.0.2", None).await;
+    let other = format!("http://127.0.0.2:{other_port}");
+    let (port, start_log) = start_header_logger("127.0.0.1", Some(other)).await;
+
+    for (path, offsite) in [("/", false), ("/page", true)] {
+        let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap());
+        cfg.offsite = offsite;
+        cfg.headers = vec![
+            "Authorization: Bearer secret".into(),
+            "Cookie: session=secret".into(),
+            "Proxy-Authorization: Basic secret".into(),
+            "X-Test: everywhere".into(),
+        ];
+        let r = crawl(&cfg).await.unwrap();
+        assert!(has(&r, "otherword"), "{path}");
+    }
+
+    let start_log = start_log.lock().unwrap();
+    let other_log = other_log.lock().unwrap();
+    assert!(
+        start_log
+            .iter()
+            .all(|l| l.contains("authorization=Bearer secret")
+                && l.contains("cookie=session=secret")
+                && l.contains("proxy-authorization=Basic secret")),
+        "{start_log:?}"
+    );
+    assert!(!other_log.is_empty());
+    for line in other_log.iter() {
+        assert!(!line.contains("secret"), "{line}");
+        assert!(line.contains("x-test=everywhere"), "{line}");
+    }
+}

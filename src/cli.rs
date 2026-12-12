@@ -72,7 +72,8 @@ pub struct Args {
     #[arg(short = 'u', long, default_value_t = default_user_agent())]
     pub user_agent: String,
 
-    /// Extra request header, e.g. "Cookie: a=b" (can be repeated)
+    /// Extra request header, e.g. "Cookie: a=b" (can be repeated).
+    /// Authorization, Cookie and Proxy-Authorization are only sent to the start host
     #[arg(short = 'H', long = "header", value_name = "HEADER", value_parser = check_header)]
     pub headers: Vec<String>,
 
