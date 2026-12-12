@@ -461,3 +461,38 @@ async fn endless_bodies_are_cut_off() {
     assert_eq!(r.pages.len(), 1);
     assert!(has(&r, "endless") && has(&r, "words"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_warns_when_robots_txt_fails() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // robots.txt never answers, so the request times out
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut req = [0u8; 4096];
+                let n = sock.read(&mut req).await.unwrap_or(0);
+                if req[..n].starts_with(b"GET /robots.txt ") {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    return;
+                }
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<p>hello</p>\n")
+                    .await;
+            });
+        }
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+            .args([url.as_str(), "-d", "0", "--timeout", "1"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("robots.txt"), "{stderr}");
+}

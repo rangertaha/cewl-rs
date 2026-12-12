@@ -201,7 +201,6 @@ async fn fetch_robots(
     throttle: &Throttle,
     url: &Url,
     user_agent: &str,
-    verbose: bool,
 ) -> Robots {
     let Ok(mut robots_url) = url.join("/robots.txt") else {
         return Robots::allow_all();
@@ -226,7 +225,7 @@ async fn fetch_robots(
                 _ => return Robots::allow_all(),
             }
         }
-        return robots_from_response(resp, &robots_url, user_agent, verbose).await;
+        return robots_from_response(resp, &robots_url, user_agent).await;
     }
 }
 
@@ -234,7 +233,6 @@ async fn robots_from_response(
     resp: reqwest::Result<reqwest::Response>,
     robots_url: &Url,
     user_agent: &str,
-    verbose: bool,
 ) -> Robots {
     match resp {
         Ok(resp) if resp.status().is_success() => {
@@ -252,9 +250,7 @@ async fn robots_from_response(
         }
         Ok(_) => Robots::allow_all(),
         Err(e) => {
-            if verbose {
-                eprintln!("warning: could not fetch {robots_url}: {e}");
-            }
+            eprintln!("warning: could not fetch {robots_url}, treating site as disallowed: {e}");
             Robots::disallow_all()
         }
     }
@@ -339,8 +335,7 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             if cfg.robots {
                 let key = origin_key(&url);
                 if !robots.contains_key(&key) {
-                    let r =
-                        fetch_robots(&client, &throttle, &url, &cfg.user_agent, cfg.verbose).await;
+                    let r = fetch_robots(&client, &throttle, &url, &cfg.user_agent).await;
                     robots.insert(key.clone(), r);
                 }
                 if !robots[&key].allowed(&robots_path(&url)) {
