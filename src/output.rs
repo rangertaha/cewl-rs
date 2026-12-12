@@ -89,4 +89,50 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&buf).unwrap();
         assert!(v.get("emails").is_none());
     }
+
+    /// A writer that fails after `room` bytes, like a full disk.
+    struct Full {
+        room: usize,
+    }
+
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.room == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+            }
+            let n = buf.len().min(self.room);
+            self.room -= n;
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_errors_are_returned() {
+        let r = result();
+        for room in [0, 3] {
+            let kind = |e: std::io::Error| e.kind();
+            assert_eq!(
+                write_words(&mut Full { room }, &r, false).map_err(kind),
+                Err(std::io::ErrorKind::StorageFull)
+            );
+            assert_eq!(
+                write_words(&mut Full { room }, &r, true).map_err(kind),
+                Err(std::io::ErrorKind::StorageFull)
+            );
+            assert_eq!(
+                write_emails(&mut Full { room }, &r).map_err(kind),
+                Err(std::io::ErrorKind::StorageFull)
+            );
+            assert!(write_json(&mut Full { room }, &r, true).is_err());
+        }
+        // the JSON itself fits, the final newline doesn't
+        let mut buf = Vec::new();
+        write_json(&mut buf, &r, false).unwrap();
+        let room = buf.len() - 1;
+        assert!(write_json(&mut Full { room }, &r, false).is_err());
+    }
 }

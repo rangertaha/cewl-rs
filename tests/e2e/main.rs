@@ -224,3 +224,39 @@ fn unwritable_output_file_is_an_error() {
         assert!(stderr.contains("can't create"), "{flag}: {stderr}");
     }
 }
+
+/// Runs the binary with stdout going to /dev/full, where every write fails.
+#[cfg(target_os = "linux")]
+fn run_into_full_disk(args: &[&str]) -> std::process::Output {
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    command().args(args).stdout(full).output().unwrap()
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn full_disk_is_an_error() {
+    let site = server::start();
+    let words = scratch(&format!("full-{}.txt", site.port));
+    let words = words.to_str().unwrap();
+    let url = site.url.as_str();
+    for args in [
+        &[url][..],
+        &["--json", "-e", url],
+        &["-c", "-e", url],
+        // the words fit in the file, the emails then fail on stdout
+        &["-e", "-o", words, url],
+        &["--email-file", "/dev/full", "-o", words, url],
+        &["-o", "/dev/full", url],
+    ] {
+        let out = run_into_full_disk(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("No space left on device"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
