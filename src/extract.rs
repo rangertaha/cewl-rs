@@ -1,3 +1,4 @@
+use encoding_rs::{Encoding, UTF_8};
 use scraper::{ElementRef, Html, Node};
 use url::Url;
 
@@ -21,6 +22,46 @@ pub struct Page {
     pub text: Vec<String>,
     pub links: Vec<Url>,
     pub emails: Vec<String>,
+}
+
+/// Decodes an HTML body. The encoding comes from a byte order mark, the
+/// charset in the Content-Type header or a `<meta>` tag near the start of the
+/// page, in that order, and is UTF-8 otherwise.
+pub fn decode_html(body: &[u8], content_type: &str) -> String {
+    let encoding = Encoding::for_bom(body)
+        .map(|(e, _)| e)
+        .or_else(|| charset_param(content_type))
+        .or_else(|| meta_charset(body))
+        .unwrap_or(UTF_8);
+    encoding.decode(body).0.into_owned()
+}
+
+fn charset_param(content_type: &str) -> Option<&'static Encoding> {
+    content_type.split(';').skip(1).find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        k.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| Encoding::for_label(v.trim().trim_matches(['"', '\'']).as_bytes()))?
+    })
+}
+
+/// Looks for `<meta charset=...>` or `<meta http-equiv=content-type
+/// content="...; charset=...">` in the first 1024 bytes.
+fn meta_charset(body: &[u8]) -> Option<&'static Encoding> {
+    let head = String::from_utf8_lossy(&body[..body.len().min(1024)]).to_ascii_lowercase();
+    head.match_indices("<meta").find_map(|(i, _)| {
+        let tag = &head[i..];
+        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+        let at = tag.find("charset")? + "charset".len();
+        let value = tag[at..].trim_start().strip_prefix('=')?.trim_start();
+        let value = value.trim_start_matches(['"', '\'']);
+        let end = value
+            .find(|c: char| c.is_ascii_whitespace() || "\"';/>".contains(c))
+            .unwrap_or(value.len());
+        // A page can't really be UTF-16 if this ASCII scan found the tag;
+        // output_encoding() maps it to UTF-8.
+        Encoding::for_label(&value.as_bytes()[..end]).map(Encoding::output_encoding)
+    })
 }
 
 /// Pulls visible text, links and mailto addresses out of an HTML document.
@@ -192,6 +233,20 @@ mod tests {
             ["Hello world", "next", "block", "Mail me@example.test"]
         );
         assert_eq!(page.emails, ["me@example.test"]);
+    }
+
+    #[test]
+    fn decodes_by_header_meta_or_bom() {
+        let latin1 = b"<meta charset='latin1'><p>gar\xe7on</p>";
+        assert!(decode_html(latin1, "text/html").contains("garçon"));
+        assert!(
+            decode_html(b"<p>gar\xe7on</p>", "text/html; charset=\"iso-8859-1\"")
+                .contains("garçon")
+        );
+        assert!(decode_html("<p>garçon</p>".as_bytes(), "text/html").contains("garçon"));
+        let bom = b"\xef\xbb\xbf<meta charset=latin1><p>gar\xc3\xa7on</p>";
+        assert!(decode_html(bom, "text/html; charset=latin1").contains("garçon"));
+        assert!(decode_html(b"<meta charset=utf-16><p>x</p>", "").contains("<p>x</p>"));
     }
 
     #[test]

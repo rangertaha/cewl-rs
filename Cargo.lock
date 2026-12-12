@@ -177,6 +177,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "clap_mangen",
+ "encoding_rs",
  "reqwest",
  "rustls",
  "scraper",

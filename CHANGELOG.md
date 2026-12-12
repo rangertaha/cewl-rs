@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Honors robots.txt by default, `--ignore-robots` to skip it
 - Redirects get the same robots.txt and same host checks as links
 - Unicode word splitting with min/max length, lowercase and number options
+- Pages are decoded using the charset from the Content-Type header or a `<meta>` tag
 - Words sorted by frequency, with counts (`-c`) or as JSON (`--json`)
 - Email extraction from page text and mailto links (`-e`, `--email-file`)
 - Optional alt, title and meta description/keywords text (`--attrs`)

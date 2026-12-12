@@ -85,6 +85,22 @@ fn page(f: &Fixture, path: &str) -> Response {
             Redirect::temporary(&format!("http://localhost:{port}/offsite")).into_response()
         }
         "/loop" => Redirect::temporary("/loop").into_response(),
+        "/latin1-meta" => (
+            [(header::CONTENT_TYPE, "text/html")],
+            b"<html><head><meta charset=\"iso-8859-1\"></head><p>gar\xe7on cr\xe8me</p>".to_vec(),
+        )
+            .into_response(),
+        "/latin1-http-equiv" => (
+            [(header::CONTENT_TYPE, "text/html")],
+            b"<meta http-equiv=Content-Type content='text/html; charset=windows-1252'><p>na\xefve</p>"
+                .to_vec(),
+        )
+            .into_response(),
+        "/latin1-header" => (
+            [(header::CONTENT_TYPE, "text/html; charset=ISO-8859-1")],
+            b"<meta charset=utf-8><p>fa\xe7ade</p>".to_vec(),
+        )
+            .into_response(),
         "/notes.txt" => ([(header::CONTENT_TYPE, "text/plain")], "plaintextword").into_response(),
         _ => (StatusCode::NOT_FOUND, Html("<p>notfoundword</p>")).into_response(),
     }
@@ -385,4 +401,23 @@ async fn start_page_may_redirect_to_another_host() {
     let r = crawl(&cfg).await.unwrap();
     assert!(has(&r, "offsiteword"));
     assert_eq!(r.pages[0].host_str(), Some("localhost"));
+}
+
+#[tokio::test]
+async fn charset_from_meta_or_header() {
+    let f = start_server().await;
+    for (path, words) in [
+        ("/latin1-meta", &["garçon", "crème"][..]),
+        ("/latin1-http-equiv", &["naïve"]),
+        // the Content-Type header wins over the meta tag
+        ("/latin1-header", &["façade"]),
+    ] {
+        let mut cfg = config(&f);
+        cfg.depth = 0;
+        cfg.start = Url::parse(&format!("http://127.0.0.1:{}{path}", f.port)).unwrap();
+        let r = crawl(&cfg).await.unwrap();
+        for w in words {
+            assert!(has(&r, w), "{path}: {:?}", r.words);
+        }
+    }
 }

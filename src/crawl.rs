@@ -256,7 +256,7 @@ async fn fetch_page(
     if !content_type.contains("html") {
         return Ok(Outcome::Skipped(format!("content type {content_type}")));
     }
-    let body = resp.text().await?;
+    let body = extract::decode_html(&resp.bytes().await?, &content_type);
     let mut hasher = DefaultHasher::new();
     body.hash(&mut hasher);
     let body_hash = hasher.finish();
