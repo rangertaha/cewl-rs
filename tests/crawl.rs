@@ -85,6 +85,11 @@ fn page(f: &Fixture, path: &str) -> Response {
             Redirect::temporary(&format!("http://localhost:{port}/offsite")).into_response()
         }
         "/loop" => Redirect::temporary("/loop").into_response(),
+        "/no-location" => StatusCode::FOUND.into_response(),
+        _ if path.starts_with("/chain/") => {
+            let n: u32 = path["/chain/".len()..].parse().unwrap_or(0);
+            Redirect::temporary(&format!("/chain/{}", n + 1)).into_response()
+        }
         "/latin1-meta" => (
             [(header::CONTENT_TYPE, "text/html")],
             b"<html><head><meta charset=\"iso-8859-1\"></head><p>gar\xe7on cr\xe8me</p>".to_vec(),
@@ -781,4 +786,117 @@ async fn proxy_authorization_goes_to_the_proxy() {
         log.iter().any(|l| l.starts_with("CONNECT 127.0.0.2:9 ")),
         "{log:?}"
     );
+}
+
+/// Serves `robots` as the raw response for /robots.txt and a small page for
+/// anything else. Returns the port and the request lines seen.
+async fn start_robots_server(robots: &'static [u8]) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = log.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut req = [0u8; 4096];
+                let n = sock.read(&mut req).await.unwrap_or(0);
+                let first = String::from_utf8_lossy(&req[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                let resp: &[u8] = if first.starts_with("GET /robots") {
+                    robots
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 16\r\nConnection: close\r\n\r\n<p>pageword</p>\n"
+                };
+                seen.lock().unwrap().push(first);
+                let _ = sock.write_all(resp).await;
+            });
+        }
+    });
+    (port, log)
+}
+
+async fn crawl_with_robots(robots: &'static [u8]) -> (CrawlResult, Vec<String>) {
+    let (port, log) = start_robots_server(robots).await;
+    let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    cfg.depth = 0;
+    let r = crawl(&cfg).await.unwrap();
+    let log = log.lock().unwrap().clone();
+    (r, log)
+}
+
+#[tokio::test]
+async fn robots_txt_server_error_disallows_the_site() {
+    let (r, log) = crawl_with_robots(
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(r.pages.is_empty());
+    assert_eq!(log, ["GET /robots.txt HTTP/1.1"]);
+}
+
+#[tokio::test]
+async fn robots_txt_without_usable_answer_allows_the_site() {
+    for robots in [
+        // a redirect without a Location
+        &b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
+        // a redirect to a non-http URL
+        b"HTTP/1.1 302 Found\r\nLocation: ftp://127.0.0.1/robots.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        // the body ends before its Content-Length
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nUser-agent: *\nDisallow: /\n",
+        // not found
+        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    ] {
+        let (r, _) = crawl_with_robots(robots).await;
+        assert_eq!(r.pages.len(), 1, "{}", String::from_utf8_lossy(robots));
+        assert!(has(&r, "pageword"));
+    }
+}
+
+#[tokio::test]
+async fn robots_txt_redirects_are_limited() {
+    // redirects to itself forever: given up after five, as if there were none
+    let (r, log) = crawl_with_robots(
+        b"HTTP/1.1 301 Moved Permanently\r\nLocation: /robots.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(has(&r, "pageword"));
+    assert_eq!(log.iter().filter(|l| l.contains("/robots.txt")).count(), 6);
+}
+
+#[tokio::test]
+async fn redirect_without_location_is_skipped() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.start = Url::parse(&format!("http://127.0.0.1:{}/no-location", f.port)).unwrap();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(r.pages.is_empty());
+    assert_eq!(paths(&f), ["/robots.txt", "/no-location"]);
+}
+
+#[tokio::test]
+async fn long_redirect_chains_are_cut_off() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.start = Url::parse(&format!("http://127.0.0.1:{}/chain/0", f.port)).unwrap();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(r.pages.is_empty());
+    // the first request plus ten redirects
+    let chain: Vec<_> = paths(&f)
+        .into_iter()
+        .filter(|p| p.starts_with("/chain/"))
+        .collect();
+    assert_eq!(chain.len(), 11, "{chain:?}");
+    assert_eq!(chain.last().unwrap(), "/chain/10");
+}
+
+#[tokio::test]
+async fn only_http_start_urls_are_crawled() {
+    let cfg = Config::new(Url::parse("ftp://127.0.0.1/").unwrap());
+    let err = crawl(&cfg).await.unwrap_err();
+    assert!(err.to_string().contains("only http and https"), "{err}");
 }
