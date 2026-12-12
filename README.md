@@ -136,7 +136,7 @@ Other options:
 -u, --user-agent       default "cewl-rs/0.1.0 (+https://github.com/rangertaha/cewl-rs)"
 -H, --header           extra header, e.g. -H "Cookie: a=b", can be repeated
                        (Authorization, Cookie and Proxy-Authorization only go to the start host)
-    --proxy            proxy URL
+    --proxy            HTTP or HTTPS proxy URL
 -k, --insecure         don't verify TLS certificates
 -t, --concurrency      requests at once (default 4)
     --delay            milliseconds between requests

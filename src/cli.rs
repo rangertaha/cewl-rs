@@ -77,7 +77,7 @@ pub struct Args {
     #[arg(short = 'H', long = "header", value_name = "HEADER", value_parser = check_header)]
     pub headers: Vec<String>,
 
-    /// Proxy URL, e.g. http://127.0.0.1:8080
+    /// HTTP or HTTPS proxy URL, e.g. http://127.0.0.1:8080
     #[arg(long, value_parser = check_proxy)]
     pub proxy: Option<String>,
 
@@ -143,6 +143,13 @@ fn check_header(s: &str) -> Result<String, String> {
 }
 
 fn check_proxy(s: &str) -> Result<String, String> {
+    // Without a scheme reqwest assumes http://. SOCKS support isn't built in.
+    if let Some((scheme, _)) = s.split_once("://")
+        && !scheme.eq_ignore_ascii_case("http")
+        && !scheme.eq_ignore_ascii_case("https")
+    {
+        return Err("only http and https proxies are supported".into());
+    }
     reqwest::Proxy::all(s).map_err(|_| "not a valid proxy URL".to_string())?;
     Ok(s.to_string())
 }
@@ -222,6 +229,18 @@ mod tests {
     }
 
     #[test]
+    fn http_proxies_are_accepted() {
+        for p in [
+            "http://127.0.0.1:8080",
+            "HTTPS://u:p@127.0.0.1:8443",
+            "127.0.0.1:8080",
+        ] {
+            let args = Args::try_parse_from(["cewl-rs", "--proxy", p, "http://127.0.0.1/"]);
+            assert_eq!(args.unwrap().to_config().unwrap().proxy.as_deref(), Some(p));
+        }
+    }
+
+    #[test]
     fn bad_values_are_usage_errors() {
         // clap exits with status 2 for these
         for args in [
@@ -230,6 +249,12 @@ mod tests {
             &["cewl-rs", "-H", "NoColon", "http://127.0.0.1/"],
             &["cewl-rs", "-H", "Bad Name: x", "http://127.0.0.1/"],
             &["cewl-rs", "--proxy", "::bad", "http://127.0.0.1/"],
+            &[
+                "cewl-rs",
+                "--proxy",
+                "socks5://127.0.0.1:1080",
+                "http://127.0.0.1/",
+            ],
             &["cewl-rs", "--timeout", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--max-pages", "0", "http://127.0.0.1/"],
         ] {
