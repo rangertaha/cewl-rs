@@ -37,7 +37,10 @@ impl Robots {
         let mut groups: Vec<Group> = Vec::new();
         let mut in_agent_lines = false;
 
-        for line in text.lines() {
+        // RFC 9309 allows CR, LF or CRLF line endings; a UTF-8 byte order
+        // mark at the start is ignored.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        for line in text.split(['\r', '\n']) {
             let line = line.split('#').next().unwrap_or_default().trim();
             let Some((key, value)) = line.split_once(':') else {
                 continue;
@@ -217,6 +220,16 @@ Disallow: /
         assert!(!r.allowed("/caf%c3%a9/x"));
         assert!(!r.allowed("/a%3Cb"));
         assert!(r.allowed("/cafe"));
+    }
+
+    #[test]
+    fn byte_order_mark_and_line_endings() {
+        let bom = Robots::parse("\u{feff}User-agent: *\nDisallow: /private\n", "x");
+        assert!(!bom.allowed("/private/a"));
+        let cr = Robots::parse("User-agent: *\rDisallow: /a\rDisallow: /b\r", "x");
+        assert!(!cr.allowed("/a") && !cr.allowed("/b"));
+        let crlf = Robots::parse("User-agent: *\r\nDisallow: /a\r\n", "x");
+        assert!(!crlf.allowed("/a") && crlf.allowed("/c"));
     }
 
     #[test]
