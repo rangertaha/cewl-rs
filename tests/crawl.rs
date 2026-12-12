@@ -421,3 +421,43 @@ async fn charset_from_meta_or_header() {
         }
     }
 }
+
+/// Answers every request with a 200 whose body never ends.
+async fn start_endless_server() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut req = [0u8; 4096];
+                let n = sock.read(&mut req).await.unwrap_or(0);
+                let robots = req[..n].starts_with(b"GET /robots.txt ");
+                let (ctype, chunk) = if robots {
+                    ("text/plain", "# robots comment line\n".repeat(4096))
+                } else {
+                    ("text/html", "endless words ".repeat(4096))
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nConnection: close\r\n\r\n"
+                );
+                if sock.write_all(head.as_bytes()).await.is_err() {
+                    return;
+                }
+                while sock.write_all(chunk.as_bytes()).await.is_ok() {}
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn endless_bodies_are_cut_off() {
+    let port = start_endless_server().await;
+    let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    cfg.timeout = Duration::from_secs(5);
+    // Reading the whole body would hit the timeout and give no pages.
+    let r = crawl(&cfg).await.unwrap();
+    assert_eq!(r.pages.len(), 1);
+    assert!(has(&r, "endless") && has(&r, "words"));
+}

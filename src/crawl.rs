@@ -73,7 +73,13 @@ const MAX_REDIRECTS: usize = 10;
 /// Redirects followed for robots.txt (RFC 9309 asks for at least five).
 const MAX_ROBOTS_REDIRECTS: usize = 5;
 
+/// Only this much of a page is read; the rest is ignored.
+pub const MAX_PAGE_BYTES: usize = 10 * 1024 * 1024;
+/// Only this much of robots.txt is read (RFC 9309 asks for at least 500 KiB).
+const MAX_ROBOTS_BYTES: usize = 512 * 1024;
+
 struct PageData {
+    truncated: bool,
     body_hash: u64,
     words: Vec<String>,
     emails: Vec<String>,
@@ -148,6 +154,24 @@ fn origin_key(url: &Url) -> String {
     url.origin().ascii_serialization()
 }
 
+/// Reads up to `limit` bytes of the body. Returns the bytes and whether the
+/// body was longer than that.
+async fn read_limited(
+    mut resp: reqwest::Response,
+    limit: usize,
+) -> reqwest::Result<(Vec<u8>, bool)> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        let room = limit - body.len();
+        if chunk.len() > room {
+            body.extend_from_slice(&chunk[..room]);
+            return Ok((body, true));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((body, false))
+}
+
 /// Where a 3xx response points to, if it's an http(s) URL.
 fn redirect_target(resp: &reqwest::Response) -> Option<Url> {
     if !resp.status().is_redirection() {
@@ -207,10 +231,12 @@ async fn robots_from_response(
     verbose: bool,
 ) -> Robots {
     match resp {
-        Ok(resp) if resp.status().is_success() => match resp.text().await {
-            Ok(body) => Robots::parse(&body, user_agent),
-            Err(_) => Robots::allow_all(),
-        },
+        Ok(resp) if resp.status().is_success() => {
+            match read_limited(resp, MAX_ROBOTS_BYTES).await {
+                Ok((body, _)) => Robots::parse(&String::from_utf8_lossy(&body), user_agent),
+                Err(_) => Robots::allow_all(),
+            }
+        }
         Ok(resp) if resp.status().is_server_error() => {
             eprintln!(
                 "warning: {robots_url} returned {}, treating site as disallowed",
@@ -256,7 +282,8 @@ async fn fetch_page(
     if !content_type.contains("html") {
         return Ok(Outcome::Skipped(format!("content type {content_type}")));
     }
-    let body = extract::decode_html(&resp.bytes().await?, &content_type);
+    let (bytes, truncated) = read_limited(resp, MAX_PAGE_BYTES).await?;
+    let body = extract::decode_html(&bytes, &content_type);
     let mut hasher = DefaultHasher::new();
     body.hash(&mut hasher);
     let body_hash = hasher.finish();
@@ -268,6 +295,7 @@ async fn fetch_page(
         .flat_map(|t| words::tokenize(t, &opts))
         .collect();
     Ok(Outcome::Page(PageData {
+        truncated,
         body_hash,
         words,
         emails: page.emails,
@@ -374,6 +402,9 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
             }
         };
 
+        if page.truncated && cfg.verbose {
+            eprintln!("{url}: only read the first {MAX_PAGE_BYTES} bytes");
+        }
         // The same page under two URLs (e.g. / and /index.html) is only counted once.
         if !bodies.insert(page.body_hash) {
             if cfg.verbose {

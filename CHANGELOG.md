@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redirects get the same robots.txt and same host checks as links
 - Unicode word splitting with min/max length, lowercase and number options
 - Pages are decoded using the charset from the Content-Type header or a `<meta>` tag
+- Reads at most 10 MiB of a page and 512 KiB of robots.txt
 - Words sorted by frequency, with counts (`-c`) or as JSON (`--json`)
 - Email extraction from page text and mailto links (`-e`, `--email-file`)
 - Optional alt, title and meta description/keywords text (`--attrs`)
