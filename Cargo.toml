@@ -2,5 +2,24 @@
 name = "cewl-rs"
 version = "0.1.0"
 edition = "2024"
+description = "Crawl a website and build a wordlist from its text"
+license = "MIT"
+repository = "https://github.com/rangertaha/cewl-rs"
+readme = "README.md"
+keywords = ["wordlist", "crawler", "spider", "security"]
+categories = ["command-line-utilities"]
 
 [dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "charset", "gzip"] }
+scraper = "0.29.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync"] }
+unicode-segmentation = "1.14.0"
+url = "2.5.9"
+
+[dev-dependencies]
+axum = "0.8.9"
+tokio = { version = "1.54.2", features = ["net", "rt-multi-thread", "macros"] }

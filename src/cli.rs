@@ -1,0 +1,178 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use url::Url;
+
+use crate::crawl::{Config, default_user_agent};
+use crate::words::WordOptions;
+
+/// Crawl a website and build a wordlist from its text.
+#[derive(Debug, Parser)]
+#[command(name = "cewl-rs", version)]
+pub struct Args {
+    /// URL to start crawling from
+    pub url: String,
+
+    /// How many links deep to follow from the start page
+    #[arg(short, long, default_value_t = 2)]
+    pub depth: usize,
+
+    /// Follow links to other hosts
+    #[arg(long)]
+    pub offsite: bool,
+
+    /// Minimum word length
+    #[arg(short = 'm', long = "min-length", default_value_t = 3)]
+    pub min_length: usize,
+
+    /// Maximum word length
+    #[arg(short = 'x', long = "max-length")]
+    pub max_length: Option<usize>,
+
+    /// Show the count for each word
+    #[arg(short, long)]
+    pub count: bool,
+
+    /// Lowercase all words
+    #[arg(long)]
+    pub lowercase: bool,
+
+    /// Keep words that contain digits
+    #[arg(long)]
+    pub with_numbers: bool,
+
+    /// Also read alt and title attributes and meta description/keywords
+    #[arg(long)]
+    pub attrs: bool,
+
+    /// Extract email addresses
+    #[arg(short, long)]
+    pub email: bool,
+
+    /// Write email addresses to this file instead of stdout
+    #[arg(long, value_name = "FILE")]
+    pub email_file: Option<PathBuf>,
+
+    /// Write the wordlist to this file
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    /// Write words, counts and emails as JSON
+    #[arg(long)]
+    pub json: bool,
+
+    /// User agent to send
+    #[arg(short = 'u', long, default_value_t = default_user_agent())]
+    pub user_agent: String,
+
+    /// Extra request header, e.g. "Cookie: a=b" (can be repeated)
+    #[arg(short = 'H', long = "header", value_name = "HEADER")]
+    pub headers: Vec<String>,
+
+    /// Proxy URL, e.g. http://127.0.0.1:8080
+    #[arg(long)]
+    pub proxy: Option<String>,
+
+    /// Don't verify TLS certificates
+    #[arg(short = 'k', long)]
+    pub insecure: bool,
+
+    /// Number of requests to run at once
+    #[arg(short = 't', long, default_value_t = 4)]
+    pub concurrency: usize,
+
+    /// Delay between requests in milliseconds
+    #[arg(long, value_name = "MS", default_value_t = 0)]
+    pub delay: u64,
+
+    /// Request timeout in seconds
+    #[arg(long, value_name = "SECS", default_value_t = 10)]
+    pub timeout: u64,
+
+    /// Stop after fetching this many pages
+    #[arg(long)]
+    pub max_pages: Option<usize>,
+
+    /// Don't fetch or follow robots.txt
+    #[arg(long)]
+    pub ignore_robots: bool,
+
+    /// Print progress to stderr
+    #[arg(short, long)]
+    pub verbose: bool,
+}
+
+impl Args {
+    pub fn to_config(&self) -> Result<Config> {
+        let start = Url::parse(&self.url).with_context(|| format!("invalid URL {:?}", self.url))?;
+        let mut cfg = Config::new(start);
+        cfg.depth = self.depth;
+        cfg.offsite = self.offsite;
+        cfg.max_pages = self.max_pages;
+        cfg.concurrency = self.concurrency;
+        cfg.delay = Duration::from_millis(self.delay);
+        cfg.robots = !self.ignore_robots;
+        cfg.attrs = self.attrs;
+        cfg.words = WordOptions {
+            min_len: self.min_length,
+            max_len: self.max_length,
+            lowercase: self.lowercase,
+            with_numbers: self.with_numbers,
+        };
+        cfg.user_agent = self.user_agent.clone();
+        cfg.headers = self.headers.clone();
+        cfg.proxy = self.proxy.clone();
+        cfg.insecure = self.insecure;
+        cfg.timeout = Duration::from_secs(self.timeout);
+        cfg.verbose = self.verbose;
+        Ok(cfg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_flags() {
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "http://127.0.0.1:8000/",
+            "-d",
+            "1",
+            "-m",
+            "5",
+            "-x",
+            "9",
+            "-c",
+            "--lowercase",
+            "-H",
+            "X-A: 1",
+            "-H",
+            "X-B: 2",
+            "-k",
+            "--ignore-robots",
+            "--max-pages",
+            "3",
+            "--delay",
+            "250",
+        ])
+        .unwrap();
+        let cfg = args.to_config().unwrap();
+        assert_eq!(cfg.depth, 1);
+        assert_eq!(cfg.words.min_len, 5);
+        assert_eq!(cfg.words.max_len, Some(9));
+        assert!(cfg.words.lowercase && args.count && cfg.insecure && !cfg.robots);
+        assert_eq!(cfg.headers, ["X-A: 1", "X-B: 2"]);
+        assert_eq!(cfg.max_pages, Some(3));
+        assert_eq!(cfg.delay, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn rejects_bad_url() {
+        let args = Args::try_parse_from(["cewl-rs", "not a url"]).unwrap();
+        assert!(args.to_config().is_err());
+    }
+}
