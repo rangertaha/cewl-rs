@@ -94,11 +94,11 @@ pub struct Args {
     pub delay: u64,
 
     /// Request timeout in seconds
-    #[arg(long, value_name = "SECS", default_value_t = 10)]
+    #[arg(long, value_name = "SECS", default_value_t = 10, value_parser = at_least_one::<u64>)]
     pub timeout: u64,
 
     /// Stop after fetching this many pages
-    #[arg(long)]
+    #[arg(long, value_parser = at_least_one::<usize>)]
     pub max_pages: Option<usize>,
 
     /// Don't fetch or follow robots.txt
@@ -124,6 +124,17 @@ fn parse_url(s: &str) -> Result<Url, String> {
         return Err("only http and https URLs are supported".into());
     }
     Ok(url)
+}
+
+fn at_least_one<T>(s: &str) -> Result<T, String>
+where
+    T: std::str::FromStr<Err = std::num::ParseIntError> + PartialEq + From<u8>,
+{
+    match s.parse::<T>() {
+        Ok(n) if n == T::from(0) => Err("must be at least 1".into()),
+        Ok(n) => Ok(n),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn check_header(s: &str) -> Result<String, String> {
@@ -219,6 +230,8 @@ mod tests {
             &["cewl-rs", "-H", "NoColon", "http://127.0.0.1/"],
             &["cewl-rs", "-H", "Bad Name: x", "http://127.0.0.1/"],
             &["cewl-rs", "--proxy", "::bad", "http://127.0.0.1/"],
+            &["cewl-rs", "--timeout", "0", "http://127.0.0.1/"],
+            &["cewl-rs", "--max-pages", "0", "http://127.0.0.1/"],
         ] {
             let err = Args::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
