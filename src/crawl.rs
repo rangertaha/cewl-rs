@@ -291,7 +291,8 @@ async fn robots_from_response(
         }
         Ok(_) => Robots::allow_all(),
         Err(e) => {
-            eprintln!("warning: could not fetch {robots_url}, treating site as disallowed: {e}");
+            let e = anyhow::Error::from(e);
+            eprintln!("warning: could not fetch {robots_url}, treating site as disallowed: {e:#}");
             Robots::disallow_all()
         }
     }
@@ -442,7 +443,8 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
                 continue;
             }
             Err(e) => {
-                eprintln!("error: {url}: {e}");
+                // {:#} includes the cause, e.g. "Connection refused".
+                eprintln!("error: {url}: {e:#}");
                 continue;
             }
         };

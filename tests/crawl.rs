@@ -676,3 +676,25 @@ async fn cli_email_file_is_written_without_e_and_with_json() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_errors_show_their_cause() {
+    // a port nothing listens on
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("http://127.0.0.1:{port}/");
+    for extra in [None, Some("--ignore-robots")] {
+        let mut args = vec![url.clone()];
+        args.extend(extra.map(String::from));
+        let out = tokio::task::spawn_blocking(move || run_cli(args))
+            .await
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("Connection refused"), "{stderr}");
+        assert!(stderr.contains("no pages could be fetched"), "{stderr}");
+    }
+}
