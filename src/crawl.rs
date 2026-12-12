@@ -317,10 +317,13 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
     });
     let concurrency = cfg.concurrency.max(1);
 
-    let mut hosts: HashSet<String> = HashSet::from([host_key(&cfg.start)]);
-    let mut seen: HashSet<String> = HashSet::from([cfg.start.to_string()]);
+    // Links are compared without their fragment, so the start URL is too.
+    let mut start = cfg.start.clone();
+    start.set_fragment(None);
+    let mut hosts: HashSet<String> = HashSet::from([host_key(&start)]);
+    let mut seen: HashSet<String> = HashSet::from([start.to_string()]);
     // (url, depth, redirects followed to get here)
-    let mut queue: VecDeque<(Url, usize, usize)> = VecDeque::from([(cfg.start.clone(), 0, 0)]);
+    let mut queue: VecDeque<(Url, usize, usize)> = VecDeque::from([(start, 0, 0)]);
     let mut robots: HashMap<String, Robots> = HashMap::new();
     let mut inflight = JoinSet::new();
     let mut started = 0usize;

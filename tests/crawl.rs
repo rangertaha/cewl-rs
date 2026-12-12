@@ -64,7 +64,7 @@ fn page(f: &Fixture, path: &str) -> Response {
             <a href="/missing">Missing</a>
             <a href="http://localhost:{port}/offsite">Elsewhere</a>
             <a href="mailto:Owner@Example.test">Mail</a>
-            <a href="/to-private"></a><a href="/to-offsite"></a>
+            <a href="/to-private"></a><a href="/to-offsite"></a><a href="/"></a>
             </body></html>"#
         ))
         .into_response(),
@@ -495,4 +495,15 @@ async fn cli_warns_when_robots_txt_fails() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("robots.txt"), "{stderr}");
+}
+
+#[tokio::test]
+async fn start_url_fragment_is_ignored() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 1;
+    cfg.start = Url::parse(&format!("http://127.0.0.1:{}/#top", f.port)).unwrap();
+    let r = crawl(&cfg).await.unwrap();
+    assert_eq!(paths(&f).iter().filter(|p| *p == "/").count(), 1);
+    assert_eq!(r.pages[0].fragment(), None);
 }
