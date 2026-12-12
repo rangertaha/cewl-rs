@@ -62,7 +62,7 @@ impl Robots {
                     if let Some(g) = groups.last_mut() {
                         g.rules.push(Rule {
                             allow: key == "allow",
-                            pattern: value.to_string(),
+                            pattern: normalize(value),
                         });
                     }
                 }
@@ -86,9 +86,10 @@ impl Robots {
     /// Checks a path (with query) against the rules. The longest match wins,
     /// and allow wins a tie.
     pub fn allowed(&self, path: &str) -> bool {
+        let path = normalize(path);
         let mut best: Option<(usize, bool)> = None;
         for rule in &self.rules {
-            if pattern_matches(&rule.pattern, path) {
+            if pattern_matches(&rule.pattern, &path) {
                 let len = rule.pattern.len();
                 match best {
                     Some((l, allow)) if l > len || (l == len && allow) => {}
@@ -108,6 +109,32 @@ fn product_token(user_agent: &str) -> String {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase()
+}
+
+/// Percent-encodes non-ASCII bytes and uppercases existing %xx escapes, so
+/// `/café`, `/caf%c3%a9` and `/caf%C3%A9` compare equal (RFC 9309, 2.2.2).
+fn normalize(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            out.push_str(&format!("%{b:02X}"));
+        } else if b == b'%'
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+            && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit)
+        {
+            out.push('%');
+            out.push(bytes[i + 1].to_ascii_uppercase() as char);
+            out.push(bytes[i + 2].to_ascii_uppercase() as char);
+            i += 2;
+        } else {
+            out.push(b as char);
+        }
+        i += 1;
+    }
+    out
 }
 
 fn pattern_matches(pattern: &str, path: &str) -> bool {
@@ -181,6 +208,15 @@ Disallow: /
         let txt = "User-agent: cewl-rs\nCrawl-delay: 5\nSitemap: /s.xml\nUser-agent: other\nDisallow: /\n";
         let r = Robots::parse(txt, "cewl-rs/0.1.0");
         assert!(!r.allowed("/"));
+    }
+
+    #[test]
+    fn percent_encoding_is_normalized() {
+        let r = Robots::parse("User-agent: *\nDisallow: /café\nDisallow: /a%3cb\n", "x");
+        assert!(!r.allowed("/caf%C3%A9"));
+        assert!(!r.allowed("/caf%c3%a9/x"));
+        assert!(!r.allowed("/a%3Cb"));
+        assert!(r.allowed("/cafe"));
     }
 
     #[test]
