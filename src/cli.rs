@@ -69,7 +69,7 @@ pub struct Args {
     pub json: bool,
 
     /// User agent to send
-    #[arg(short = 'u', long, default_value_t = default_user_agent())]
+    #[arg(short = 'u', long, default_value_t = default_user_agent(), value_parser = check_user_agent)]
     pub user_agent: String,
 
     /// Extra request header, e.g. "Cookie: a=b" (can be repeated).
@@ -136,6 +136,12 @@ where
         Ok(n) => Ok(n),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn check_user_agent(s: &str) -> Result<String, String> {
+    reqwest::header::HeaderValue::from_str(s)
+        .map_err(|_| "not a valid header value".to_string())?;
+    Ok(s.to_string())
 }
 
 fn check_header(s: &str) -> Result<String, String> {
@@ -256,6 +262,7 @@ mod tests {
                 "socks5://127.0.0.1:1080",
                 "http://127.0.0.1/",
             ],
+            &["cewl-rs", "-u", "bad\nagent", "http://127.0.0.1/"],
             &["cewl-rs", "--timeout", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--max-pages", "0", "http://127.0.0.1/"],
         ] {
