@@ -113,6 +113,18 @@ impl Throttle {
     }
 }
 
+/// Parses a "Name: value" header.
+pub fn parse_header(h: &str) -> Result<(HeaderName, HeaderValue)> {
+    let (name, value) = h
+        .split_once(':')
+        .with_context(|| format!("header {h:?} should look like \"Name: value\""))?;
+    let name = HeaderName::from_bytes(name.trim().as_bytes())
+        .with_context(|| format!("invalid header name in {h:?}"))?;
+    let value = HeaderValue::from_str(value.trim())
+        .with_context(|| format!("invalid header value in {h:?}"))?;
+    Ok((name, value))
+}
+
 pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
     // ring builds fast and links statically on musl. It lacks post-quantum key
     // exchange, which doesn't matter for this tool. Errors only if a provider
@@ -122,13 +134,7 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
 
     let mut headers = HeaderMap::new();
     for h in &cfg.headers {
-        let (name, value) = h
-            .split_once(':')
-            .with_context(|| format!("header {h:?} should look like \"Name: value\""))?;
-        let name = HeaderName::from_bytes(name.trim().as_bytes())
-            .with_context(|| format!("invalid header name in {h:?}"))?;
-        let value = HeaderValue::from_str(value.trim())
-            .with_context(|| format!("invalid header value in {h:?}"))?;
+        let (name, value) = parse_header(h)?;
         headers.append(name, value);
     }
 

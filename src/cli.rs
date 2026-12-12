@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use url::Url;
 
-use crate::crawl::{Config, default_user_agent};
+use crate::crawl::{Config, default_user_agent, parse_header};
 use crate::words::WordOptions;
 
 /// Crawl a website and build a wordlist from its text.
@@ -17,8 +17,8 @@ use crate::words::WordOptions;
 )]
 pub struct Args {
     /// URL to start crawling from
-    #[arg(required_unless_present_any = ["completions", "man"])]
-    pub url: Option<String>,
+    #[arg(required_unless_present_any = ["completions", "man"], value_parser = parse_url)]
+    pub url: Option<Url>,
 
     /// How many links deep to follow from the start page
     #[arg(short, long, default_value_t = 2)]
@@ -73,11 +73,11 @@ pub struct Args {
     pub user_agent: String,
 
     /// Extra request header, e.g. "Cookie: a=b" (can be repeated)
-    #[arg(short = 'H', long = "header", value_name = "HEADER")]
+    #[arg(short = 'H', long = "header", value_name = "HEADER", value_parser = check_header)]
     pub headers: Vec<String>,
 
     /// Proxy URL, e.g. http://127.0.0.1:8080
-    #[arg(long)]
+    #[arg(long, value_parser = check_proxy)]
     pub proxy: Option<String>,
 
     /// Don't verify TLS certificates
@@ -117,10 +117,27 @@ pub struct Args {
     pub man: bool,
 }
 
+fn parse_url(s: &str) -> Result<Url, String> {
+    let url = Url::parse(s).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("only http and https URLs are supported".into());
+    }
+    Ok(url)
+}
+
+fn check_header(s: &str) -> Result<String, String> {
+    parse_header(s).map_err(|e| format!("{e:#}"))?;
+    Ok(s.to_string())
+}
+
+fn check_proxy(s: &str) -> Result<String, String> {
+    reqwest::Proxy::all(s).map_err(|_| "not a valid proxy URL".to_string())?;
+    Ok(s.to_string())
+}
+
 impl Args {
     pub fn to_config(&self) -> Result<Config> {
-        let url = self.url.as_deref().context("missing URL")?;
-        let start = Url::parse(url).with_context(|| format!("invalid URL {url:?}"))?;
+        let start = self.url.clone().context("missing URL")?;
         let mut cfg = Config::new(start);
         cfg.depth = self.depth;
         cfg.offsite = self.offsite;
@@ -193,8 +210,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_url() {
-        let args = Args::try_parse_from(["cewl-rs", "not a url"]).unwrap();
-        assert!(args.to_config().is_err());
+    fn bad_values_are_usage_errors() {
+        // clap exits with status 2 for these
+        for args in [
+            &["cewl-rs", "not a url"][..],
+            &["cewl-rs", "ftp://127.0.0.1/"],
+            &["cewl-rs", "-H", "NoColon", "http://127.0.0.1/"],
+            &["cewl-rs", "-H", "Bad Name: x", "http://127.0.0.1/"],
+            &["cewl-rs", "--proxy", "::bad", "http://127.0.0.1/"],
+        ] {
+            let err = Args::try_parse_from(args).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{args:?}");
+        }
     }
 }
