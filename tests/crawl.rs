@@ -1276,3 +1276,97 @@ async fn cli_sigint_ignored_at_start_stays_ignored() {
         "Gathered\nharvest\nnext\nwords\n"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_unwritable_output_fails_before_crawling() {
+    let f = start_server().await;
+    let url = format!("http://127.0.0.1:{}/", f.port);
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unwritable");
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir
+        .join("no-such-dir")
+        .join("out.txt")
+        .display()
+        .to_string();
+    let good = dir.join("words.txt").display().to_string();
+    for flags in [
+        vec!["-o", missing.as_str()],
+        vec!["-o", good.as_str(), "--email-file", missing.as_str()],
+    ] {
+        let mut args = vec![url.clone()];
+        args.extend(flags.iter().map(|s| s.to_string()));
+        let out = tokio::task::spawn_blocking(move || run_cli(args))
+            .await
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("can't create"), "{stderr}");
+        assert!(out.stdout.is_empty());
+        // nothing was fetched, and no empty words file was left behind
+        assert!(paths(&f).is_empty(), "{:?}", paths(&f));
+        assert!(!std::path::Path::new(&good).exists());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_failed_crawl_leaves_output_files_as_they_were() {
+    // a port nothing listens on
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("failed-crawl");
+    std::fs::create_dir_all(&dir).unwrap();
+    let words = dir.join("words.txt");
+    let emails = dir.join("emails.txt");
+    let _ = std::fs::remove_file(&words);
+    std::fs::write(&emails, "old@example.test\n").unwrap();
+    let args = vec![
+        format!("http://127.0.0.1:{port}/"),
+        "-o".into(),
+        words.display().to_string(),
+        "--email-file".into(),
+        emails.display().to_string(),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("no pages could be fetched"), "{stderr}");
+    assert!(!words.exists());
+    assert_eq!(
+        std::fs::read_to_string(&emails).unwrap(),
+        "old@example.test\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_output_replaces_a_longer_file() {
+    let f = start_server().await;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("replace-output");
+    std::fs::create_dir_all(&dir).unwrap();
+    let words = dir.join("words.txt");
+    std::fs::write(&words, "x\n".repeat(10_000)).unwrap();
+    let args = vec![
+        format!("http://127.0.0.1:{}/about", f.port),
+        "-d".into(),
+        "0".into(),
+        "-o".into(),
+        words.display().to_string(),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(&words).unwrap();
+    assert!(
+        text.starts_with("About\n") && !text.contains("x\n"),
+        "{text}"
+    );
+}

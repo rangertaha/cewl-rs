@@ -1,5 +1,6 @@
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -120,6 +121,10 @@ async fn run() -> Result<()> {
     }
 
     let cfg = args.to_config()?;
+    // Opened before crawling, so a bad path fails at once rather than after
+    // the whole crawl.
+    let words_file = args.output.as_deref().map(OutFile::open).transpose()?;
+    let email_file = args.email_file.as_deref().map(OutFile::open).transpose()?;
     let stop = watch_signals();
     let result = crawl::crawl_until(&cfg, stop).await?;
     if result.interrupted {
@@ -145,10 +150,8 @@ async fn run() -> Result<()> {
         );
     }
 
-    let mut out: Box<dyn Write> = match &args.output {
-        Some(path) => Box::new(BufWriter::new(
-            File::create(path).with_context(|| format!("can't create {}", path.display()))?,
-        )),
+    let mut out: Box<dyn Write> = match words_file {
+        Some(f) => Box::new(BufWriter::new(f.replace()?)),
         None => Box::new(BufWriter::new(io::stdout().lock())),
     };
 
@@ -165,11 +168,9 @@ async fn run() -> Result<()> {
     if !emails {
         return Ok(());
     }
-    match &args.email_file {
-        Some(path) => {
-            let mut f = BufWriter::new(
-                File::create(path).with_context(|| format!("can't create {}", path.display()))?,
-            );
+    match email_file {
+        Some(f) => {
+            let mut f = BufWriter::new(f.replace()?);
             output::write_emails(&mut f, &result)?;
             f.flush()?;
         }
@@ -183,4 +184,54 @@ async fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// An output file opened before the crawl. Its old contents stay until
+/// [`OutFile::replace`]; if it didn't exist and is never written (no pages,
+/// an error), it's removed again.
+struct OutFile {
+    file: Option<File>,
+    path: PathBuf,
+    created: bool,
+}
+
+impl OutFile {
+    fn open(path: &Path) -> Result<Self> {
+        let err = || format!("can't create {}", path.display());
+        let (file, created) = match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(f) => (f, true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (
+                OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .with_context(err)?,
+                false,
+            ),
+            Err(e) => return Err(e).with_context(err),
+        };
+        Ok(Self {
+            file: Some(file),
+            path: path.to_path_buf(),
+            created,
+        })
+    }
+
+    /// Empties the file (if it's a regular one, not e.g. /dev/stdout) for
+    /// writing.
+    fn replace(mut self) -> Result<File> {
+        let file = self.file.take().expect("file is only taken here");
+        if file.metadata()?.is_file() {
+            file.set_len(0)
+                .with_context(|| format!("can't write {}", self.path.display()))?;
+        }
+        Ok(file)
+    }
+}
+
+impl Drop for OutFile {
+    fn drop(&mut self) {
+        if self.created && self.file.is_some() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
