@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cewl-rs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>cewl-rs</h1>
+<p class="badges">
+<a href="https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml"><img src="https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml/badge.svg" alt="Build"></a>
+<a href="https://github.com/rangertaha/cewl-rs/releases/latest"><img src="https://img.shields.io/github/v/release/rangertaha/cewl-rs" alt="Release"></a>
+<a href="https://crates.io/crates/cewl-rs"><img src="https://img.shields.io/crates/v/cewl-rs.svg" alt="crates.io"></a>
+<a href="https://rangertaha.github.io/cewl-rs/"><img src="https://img.shields.io/badge/docs-site-blue.svg" alt="Docs"></a>
+<a href="https://github.com/rangertaha/cewl-rs/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+<a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.88%2B-orange.svg" alt="Rust 1.88+"></a>
+<a href="https://deps.rs/repo/github/rangertaha/cewl-rs"><img src="https://deps.rs/repo/github/rangertaha/cewl-rs/status.svg" alt="Dependencies"></a>
+<a href="https://github.com/rangertaha/cewl-rs/releases"><img src="https://img.shields.io/github/downloads/rangertaha/cewl-rs/total" alt="Downloads"></a>
+<a href="https://github.com/rangertaha/cewl-rs/stargazers"><img src="https://img.shields.io/github/stars/rangertaha/cewl-rs" alt="Stars"></a>
+</p>
+<p>A Rust rewrite of cewl. Crawls a website and builds a wordlist from its text.</p>
+<p>Only crawl sites you own or have permission to test.</p>
+<p><a href="https://github.com/rangertaha/cewl-rs">Source on GitHub</a></p>
+
+<h2>Install</h2>
+<p>Download the .deb, .rpm or static Linux tarball from the <a href="https://github.com/rangertaha/cewl-rs/releases">releases page</a>.</p>
+<pre>sudo dpkg -i cewl-rs_0.1.0-1_amd64.deb
+sudo rpm -i cewl-rs-0.1.0-1.x86_64.rpm</pre>
+<p>With cargo:</p>
+<pre>cargo install cewl-rs</pre>
+<p>From source (Rust 1.88 or newer):</p>
+<pre>git clone https://github.com/rangertaha/cewl-rs
+cd cewl-rs
+make build</pre>
+
+<h2>Usage</h2>
+<p>These examples crawl the fixture site from <code>tests/fixtures/site</code>, served with
+<code>python3 -m http.server 8000 --bind 127.0.0.1 --directory tests/fixtures/site</code>.</p>
+<p>Crawl two links deep and show counts:</p>
+<img src="images/crawl.png" alt="cewl-rs -d 2 -c http://127.0.0.1:8000/">
+<p>Write the words to a file and print the email addresses:</p>
+<img src="images/emails.png" alt="cewl-rs -e -o words.txt http://127.0.0.1:8000/">
+<p>Common options:</p>
+<pre>-d, --depth          links to follow from the start page (default 2)
+    --offsite        follow links to other hosts
+-m, --min-length     minimum word length (default 3)
+-x, --max-length     maximum word length
+-c, --count          show counts
+    --lowercase      lowercase all words
+    --with-numbers   keep words that contain digits
+    --attrs          also read alt/title attributes and meta description/keywords
+-e, --email          extract email addresses
+-o, --output         write the wordlist to a file
+    --json           JSON output
+    --ignore-robots  don't fetch or follow robots.txt
+-t, --concurrency    requests at once (default 4)
+    --delay          milliseconds between requests
+    --max-pages      stop after this many pages</pre>
+<p>Run <code>cewl-rs --help</code> or <code>man cewl-rs</code> for the full list.</p>
+
+<h2>Compared with CeWL</h2>
+<p>Both tools crawled the same fixture site on 127.0.0.1 with <code>-d 2</code> (<code>scripts/compare.sh</code>).</p>
+<div class="pair">
+<img src="images/compare-cewl.png" alt="cewl -d 2 -c">
+<img src="images/compare-cewl-rs.png" alt="cewl-rs -d 2 -c --ignore-robots --attrs">
+</div>
+<ul>
+<li>cewl found 81 unique words. cewl-rs with <code>--ignore-robots --attrs</code> found 77, and all 77 are in cewl's list.</li>
+<li>Only in cewl: <code>old</code>, <code>address</code>, <code>archive</code> (from an HTML comment) and <code>Probat</code> (from <code>Probat5</code>; cewl-rs drops words with digits unless <code>--with-numbers</code> is set).</li>
+<li>cewl doesn't fetch robots.txt and reads alt, title and meta text by default. cewl-rs does neither unless asked, so its default list has 65 words.</li>
+<li>cewl counts <code>/</code>, <code>/index.html</code> and <code>/blog/../index.html</code> as three pages. cewl-rs counts pages with the same content once, so its counts are lower.</li>
+<li>In cewl <code>-o</code> means offsite; in cewl-rs it is the output file.</li>
+</ul>
+<p>On a 300 page site built by the script (one run):</p>
+<pre>cewl: 1256 ms
+cewl-rs (-t 4): 185 ms
+cewl-rs (-t 1): 232 ms
+word counts on the generated site: identical</pre>
+
+<h2>License</h2>
+<p>MIT. cewl-rs is a separate implementation and shares no code with CeWL.</p>
+</main>
+</body>
+</html>

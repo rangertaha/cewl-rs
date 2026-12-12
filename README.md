@@ -1,18 +1,186 @@
 # cewl-rs
 
-A Rust rewrite of cewl. Crawls a website and builds a wordlist from its content.
+[![Build](https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml/badge.svg)](https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml) [![Release](https://img.shields.io/github/v/release/rangertaha/cewl-rs)](https://github.com/rangertaha/cewl-rs/releases/latest) [![crates.io](https://img.shields.io/crates/v/cewl-rs.svg)](https://crates.io/crates/cewl-rs) [![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://rangertaha.github.io/cewl-rs/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org) [![Dependencies](https://deps.rs/repo/github/rangertaha/cewl-rs/status.svg)](https://deps.rs/repo/github/rangertaha/cewl-rs) [![Downloads](https://img.shields.io/github/downloads/rangertaha/cewl-rs/total)](https://github.com/rangertaha/cewl-rs/releases) [![Stars](https://img.shields.io/github/stars/rangertaha/cewl-rs)](https://github.com/rangertaha/cewl-rs/stargazers)
 
-This is a placeholder. Nothing works yet.
+A Rust rewrite of cewl. Crawls a website and builds a wordlist from its text.
 
-## Build
+Only crawl sites you own or have permission to test.
+
+* Breadth first crawl with depth and page limits, same host by default
+* Honors robots.txt unless you pass `--ignore-robots`
+* Skips script, style and noscript text; can add alt, title and meta description text
+* Unicode word splitting (accents, Greek, Cyrillic and so on)
+* Word counts sorted by frequency, plain or JSON output
+* Email addresses from page text and mailto links
+* Concurrent requests with an optional delay between them
+* Custom user agent, headers, proxy and TLS skip
+
+## Requirements
+
+* [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer to build from source
+
+## Installation
+
+Debian/Ubuntu and Fedora/RHEL packages are attached to each [release](https://github.com/rangertaha/cewl-rs/releases), along with a static Linux binary (x86_64 musl).
+
+```bash
+sudo dpkg -i cewl-rs_0.1.0-1_amd64.deb
+sudo rpm -i cewl-rs-0.1.0-1.x86_64.rpm
+```
+
+The packages install the man page and bash, zsh and fish completions.
+
+With cargo:
+
+```bash
+cargo install cewl-rs
+```
+
+From source:
+
+```bash
+git clone https://github.com/rangertaha/cewl-rs
+cd cewl-rs
+make build    # target/release/cewl-rs
+make deb rpm  # needs cargo-deb and cargo-generate-rpm
+```
+
+## Usage
+
+The examples below crawl the fixture site from `tests/fixtures/site`, served locally:
+
+```bash
+python3 -m http.server 8000 --bind 127.0.0.1 --directory tests/fixtures/site
+```
+
+Crawl two links deep and show counts. Words are sorted by count, then alphabetically.
 
 ```
-cargo build --release
+$ cewl-rs -d 2 -c http://127.0.0.1:8000/
+Harbor, 6
+coffee, 5
+About, 3
+Coffee, 3
+and, 3
+Blog, 2
+...
 ```
+
+![cewl-rs -d 2 -c](docs/images/crawl.png)
+
+Lowercase words of 6 letters or more, one level deep:
+
+```
+$ cewl-rs -d 1 -m 6 --lowercase http://127.0.0.1:8000/
+coffee
+harbor
+contact
+roasters
+brûlée
+careers
+...
+```
+
+Write the wordlist to a file and print the email addresses found:
+
+```
+$ cewl-rs -e -o words.txt http://127.0.0.1:8000/
+hello@harbor-coffee.test
+jobs@harbor-coffee.test
+wholesale@harbor-coffee.test
+```
+
+Without `-o`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file.
+
+`-v` prints what it fetches and skips to stderr:
+
+```
+$ cewl-rs -v -d 2 http://127.0.0.1:8000/ > words.txt
+fetching http://127.0.0.1:8000/ (depth 0)
+fetching http://127.0.0.1:8000/about.html (depth 1)
+fetching http://127.0.0.1:8000/blog/index.html (depth 1)
+fetching http://127.0.0.1:8000/contact.html (depth 1)
+robots.txt disallows http://127.0.0.1:8000/private/secret.html
+fetching http://127.0.0.1:8000/blog/first-crop.html (depth 2)
+fetching http://127.0.0.1:8000/index.html (depth 2)
+skipped http://127.0.0.1:8000/index.html: same content as an earlier page
+5 pages, 65 unique words, 3 emails
+```
+
+`--json` prints the page count, words with counts and, with `-e`, the emails:
+
+```
+$ cewl-rs -d 0 --json -e http://127.0.0.1:8000/
+{
+  "pages": 1,
+  "words": [
+    {
+      "word": "Coffee",
+      "count": 3
+    },
+    ...
+  ],
+  "emails": []
+}
+```
+
+Other options:
+
+```
+-d, --depth            links to follow from the start page (default 2)
+    --offsite          follow links to other hosts
+-m, --min-length       minimum word length (default 3)
+-x, --max-length       maximum word length
+    --with-numbers     keep words that contain digits
+    --attrs            also read alt/title attributes and meta description/keywords
+-u, --user-agent       default "cewl-rs/0.1.0 (+https://github.com/rangertaha/cewl-rs)"
+-H, --header           extra header, e.g. -H "Cookie: a=b", can be repeated
+    --proxy            proxy URL
+-k, --insecure         don't verify TLS certificates
+-t, --concurrency      requests at once (default 4)
+    --delay            milliseconds between requests
+    --timeout          request timeout in seconds (default 10)
+    --max-pages        stop after this many pages
+    --completions      print bash, zsh, fish, elvish or powershell completions
+    --man              print the man page
+```
+
+Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
+
+## Compared with CeWL
+
+`scripts/compare.sh` runs CeWL 6.2.1 and cewl-rs against the same fixture site on 127.0.0.1 and compares the word lists (`make compare`, needs `cewl` installed). Only the output of the two tools is compared.
+
+![cewl -d 2 -c](docs/images/compare-cewl.png) ![cewl-rs -d 2 -c --ignore-robots --attrs](docs/images/compare-cewl-rs.png)
+
+On the fixture site with `-d 2`:
+
+* cewl found 81 unique words. cewl-rs with `--ignore-robots --attrs` found 77, and all 77 are in cewl's list.
+* Only in cewl: `old`, `address`, `archive` (from an HTML comment) and `Probat` (cewl keeps the letters of `Probat5`; cewl-rs drops words with digits unless `--with-numbers` is set).
+* cewl doesn't fetch robots.txt, so it crawls `/private/`. It also reads alt, title and meta text by default. cewl-rs does neither unless asked, which is why its default list has 65 words.
+* Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
+* In cewl `-o` means offsite; in cewl-rs it is the output file (`--offsite` is the long flag).
+
+The script also builds a 300 page site and crawls it with both tools. One run on my machine:
+
+```
+cewl: 1256 ms
+cewl-rs (-t 4): 185 ms
+cewl-rs (-t 1): 232 ms
+word counts on the generated site: identical
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE). cewl-rs is a separate implementation and shares no code with CeWL.
 
 ## TODO
 
-* Crawl depth and same-domain limits
-* Word length filters and counts
-* Email and metadata extraction
-* Concurrent fetching
+* Metadata from linked documents (PDF, Office files), like cewl's `-a`
+* Word groups (cewl's `-g`)
+* Basic and digest auth options
+* Path include and exclude filters
