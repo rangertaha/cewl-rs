@@ -16,6 +16,9 @@ compare: build
 	scripts/compare.sh $(BIN)
 	cargo test --locked --test e2e -- --ignored
 
+coverage:
+	cargo llvm-cov --locked
+
 assets: build
 	mkdir -p $(ASSETS)
 	$(BIN) --man > $(ASSETS)/cewl-rs.1
@@ -32,4 +35,4 @@ rpm: assets
 clean:
 	cargo clean
 
-.PHONY: build test e2e compare assets deb rpm clean
+.PHONY: build test e2e compare coverage assets deb rpm clean
