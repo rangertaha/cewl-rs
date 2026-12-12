@@ -1067,6 +1067,24 @@ async fn start_stalling_server(start_stalls: bool) -> u16 {
             }),
         )
         .route(
+            "/big",
+            get(|| async {
+                // more words than a pipe holds, so writing them blocks
+                // until someone reads
+                let words: String = (0..30_000u32)
+                    .map(|n| {
+                        let w: String = n
+                            .to_string()
+                            .bytes()
+                            .map(|d| char::from(b'a' + d - b'0'))
+                            .collect();
+                        format!("word{w} ")
+                    })
+                    .collect();
+                Html(format!(r#"<p>{words}</p><a href="/stall">next</a>"#))
+            }),
+        )
+        .route(
             "/stall",
             get(|| async {
                 tokio::time::sleep(Duration::from_secs(300)).await;
@@ -1369,4 +1387,75 @@ async fn cli_output_replaces_a_longer_file() {
         text.starts_with("About\n") && !text.contains("x\n"),
         "{text}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_second_signal_exits_at_once() {
+    let port = start_stalling_server(false).await;
+    let url = format!("http://127.0.0.1:{port}/big");
+    // stdout isn't read until both signals are sent, so the first one
+    // leaves the program stuck writing the words
+    let started = Instant::now();
+    let out = tokio::task::spawn_blocking(move || {
+        interrupt_cli(vec![url, "--ignore-robots".into()], "/stall", "-INT,-INT")
+    })
+    .await
+    .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(130), "{stderr}");
+    assert!(started.elapsed() < Duration::from_secs(15), "{stderr}");
+    assert!(
+        stderr.contains("interrupted, writing the words"),
+        "{stderr}"
+    );
+    // cut off part way through the 30000 words
+    let lines = out.stdout.iter().filter(|&&b| b == b'\n').count();
+    assert!(lines > 0 && lines < 30_000, "{lines} lines");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_crawls_normally_with_both_signals_ignored() {
+    use std::os::unix::process::CommandExt;
+    let f = start_server().await;
+    let url = format!("http://127.0.0.1:{}/about", f.port);
+    let mut cmd = command();
+    // SAFETY: only calls signal(2), which is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    cmd.args([url.as_str(), "-d", "0"]);
+    let out = tokio::task::spawn_blocking(move || cmd.output().unwrap())
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("interrupted"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.starts_with("About\n"), "{stdout}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_output_to_dev_stdout_works_with_a_pipe() {
+    let f = start_server().await;
+    let args = vec![
+        format!("http://127.0.0.1:{}/about", f.port),
+        "-d".into(),
+        "0".into(),
+        "-o".into(),
+        "/dev/stdout".into(),
+    ];
+    // output() reads stdout through a pipe, which can't be truncated
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("About\n"));
 }
