@@ -130,3 +130,79 @@ fn json() {
     assert_eq!(words, expected_words.lines().collect::<Vec<_>>());
     assert_eq!(v["emails"].as_array().unwrap().len(), 3);
 }
+
+fn run_full(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_cewl-rs"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn emails_on_stdout_with_output_file() {
+    // the README example: words go to the file, emails to stdout without a heading
+    let site = server::start();
+    let words = scratch(&format!("words-only-{}.txt", site.port));
+    let out = run(&["-e", "-o", words.to_str().unwrap(), &site.url]);
+    assert_eq!(out, expected("emails.txt"));
+    assert_eq!(
+        std::fs::read_to_string(&words).unwrap(),
+        expected("default.txt")
+    );
+}
+
+#[test]
+fn verbose_progress_matches_readme() {
+    let site = server::start();
+    let out = run_full(&["-v", "-d", "2", &site.url]);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        expected("default.txt")
+    );
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let u = &site.url;
+    let mut lines: Vec<&str> = stderr.lines().collect();
+    // the summary comes last; the order of the rest depends on timing
+    assert_eq!(lines.pop(), Some("5 pages, 65 unique words, 3 emails"));
+    lines.sort_unstable();
+    let mut want = vec![
+        format!("fetching {u} (depth 0)"),
+        format!("fetching {u}about.html (depth 1)"),
+        format!("fetching {u}blog/index.html (depth 1)"),
+        format!("fetching {u}contact.html (depth 1)"),
+        format!("robots.txt disallows {u}private/secret.html"),
+        format!("fetching {u}blog/first-crop.html (depth 2)"),
+        format!("fetching {u}index.html (depth 2)"),
+        format!("skipped {u}index.html: same content as an earlier page"),
+    ];
+    want.sort_unstable();
+    assert_eq!(lines, want);
+}
+
+#[test]
+fn completions_and_man_page() {
+    for shell in ["bash", "zsh", "fish"] {
+        let out = run(&["--completions", shell]);
+        assert!(out.contains("cewl-rs"), "{shell}");
+        assert!(out.contains("ignore-robots"), "{shell}");
+    }
+    let man = run(&["--man"]);
+    assert!(man.contains(".TH cewl-rs 1"), "{man}");
+    assert!(man.contains("Exit status"));
+    // --man and --completions don't take a URL
+    let out = run_full(&["--man", "http://127.0.0.1:1/"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn unwritable_output_file_is_an_error() {
+    let site = server::start();
+    let missing = scratch("no-such-dir").join("words.txt");
+    for flag in ["-o", "--email-file"] {
+        let out = run_full(&[flag, missing.to_str().unwrap(), "-d", "0", &site.url]);
+        assert_eq!(out.status.code(), Some(1), "{flag}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("can't create"), "{flag}: {stderr}");
+    }
+}

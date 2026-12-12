@@ -900,3 +900,44 @@ async fn only_http_start_urls_are_crawled() {
     let err = crawl(&cfg).await.unwrap_err();
     assert!(err.to_string().contains("only http and https"), "{err}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_verbose_reports_redirects_and_cut_off_pages() {
+    let f = start_server().await;
+    let args = vec![format!("http://127.0.0.1:{}/", f.port), "-v".into()];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let base = format!("http://127.0.0.1:{}", f.port);
+    for line in [
+        format!("{base}/moved redirected to {base}/redirected"),
+        format!(
+            "skipped {base}/to-offsite: redirected offsite to http://localhost:{}/offsite",
+            f.port
+        ),
+        format!("robots.txt disallows {base}/private/hidden"),
+        format!("skipped {base}/notes.txt: content type text/plain"),
+        format!("skipped {base}/missing: status 404 Not Found"),
+    ] {
+        assert!(stderr.lines().any(|l| l == line), "{line}\n{stderr}");
+    }
+
+    let port = start_endless_server().await;
+    let args = vec![
+        format!("http://127.0.0.1:{port}/"),
+        "-v".into(),
+        "-d".into(),
+        "0".into(),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("/: only read the first 10485760 bytes"),
+        "{stderr}"
+    );
+}
