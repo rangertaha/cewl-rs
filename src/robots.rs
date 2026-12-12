@@ -233,6 +233,28 @@ Disallow: /
     }
 
     #[test]
+    fn longest_match_wins_and_allow_wins_ties() {
+        let r = Robots::parse(
+            "User-agent: *\nDisallow: /page\nAllow: /page\nDisallow: /a\nAllow: /a/b\nDisallow: /a/b/c\n",
+            "x",
+        );
+        assert!(r.allowed("/page"));
+        assert!(!r.allowed("/a/x"));
+        assert!(r.allowed("/a/b/x"));
+        assert!(!r.allowed("/a/b/c/x"));
+    }
+
+    #[test]
+    fn user_agent_match_ignores_case_and_version() {
+        let txt = "User-agent: *\nDisallow: /all\n\nUser-agent: MyBot\nDisallow: /mine\n";
+        let r = Robots::parse(txt, "mybot/2.0 (+https://x.test)");
+        assert!(!r.allowed("/mine") && r.allowed("/all"));
+        // rules before any user-agent line belong to no group
+        let r = Robots::parse("Disallow: /\nUser-agent: *\nDisallow: /x\n", "x");
+        assert!(r.allowed("/") && !r.allowed("/x"));
+    }
+
+    #[test]
     fn empty_disallow_allows_everything() {
         let r = Robots::parse("User-agent: *\nDisallow:\n", "x");
         assert!(r.allowed("/anything"));
@@ -248,6 +270,9 @@ Disallow: /
         assert!(pattern_matches("*", "/anything"));
         assert!(!pattern_matches("/exact$", "/exact/more"));
         assert!(pattern_matches("/exact$", "/exact"));
+        assert!(pattern_matches("/a*b*c", "/a-b-c-d"));
+        assert!(!pattern_matches("/a*b*c", "/a-c-b"));
+        assert!(!pattern_matches("/a*b*c$", "/a-b-c-d"));
     }
 
     #[test]

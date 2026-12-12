@@ -116,6 +116,17 @@ mod tests {
     }
 
     #[test]
+    fn needs_a_letter_or_digit() {
+        let o = WordOptions {
+            min_len: 1,
+            ..opts()
+        };
+        assert!(!o.keep("--"));
+        assert!(!o.keep("\u{2019}\u{2019}"));
+        assert!(o.keep("a"));
+    }
+
+    #[test]
     fn keeps_inner_apostrophes() {
         assert_eq!(tokenize("don't 'quoted'", &opts()), ["don't", "quoted"]);
     }

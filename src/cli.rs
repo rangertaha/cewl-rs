@@ -265,6 +265,8 @@ mod tests {
             &["cewl-rs", "-u", "bad\nagent", "http://127.0.0.1/"],
             &["cewl-rs", "--timeout", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--max-pages", "0", "http://127.0.0.1/"],
+            &["cewl-rs", "--max-pages", "-1", "http://127.0.0.1/"],
+            &["cewl-rs", "--timeout", "ten", "http://127.0.0.1/"],
         ] {
             let err = Args::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
