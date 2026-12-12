@@ -384,7 +384,8 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
                     robots.insert(key.clone(), r);
                 }
                 if !robots[&key].allowed(&robots_path(&url)) {
-                    if cfg.verbose {
+                    // Always say why the start page was skipped.
+                    if cfg.verbose || depth == 0 {
                         eprintln!("robots.txt disallows {url}");
                     }
                     continue;
@@ -431,13 +432,13 @@ pub async fn crawl(cfg: &Config) -> Result<CrawlResult> {
                         eprintln!("{url} redirected to {target}");
                     }
                     queue.push_front((target, depth, hops + 1));
-                } else if cfg.verbose {
+                } else if cfg.verbose || depth == 0 {
                     eprintln!("skipped {url}: redirected to {target}, already seen");
                 }
                 continue;
             }
             Ok(Outcome::Skipped(why)) => {
-                if cfg.verbose {
+                if cfg.verbose || depth == 0 {
                     eprintln!("skipped {url}: {why}");
                 }
                 continue;

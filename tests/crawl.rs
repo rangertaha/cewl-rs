@@ -698,3 +698,21 @@ async fn cli_errors_show_their_cause() {
         assert!(stderr.contains("no pages could be fetched"), "{stderr}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_says_why_the_start_page_was_skipped() {
+    let f = start_server().await;
+    for (path, why) in [
+        ("/private/hidden", "robots.txt disallows"),
+        ("/missing", "404"),
+        ("/notes.txt", "text/plain"),
+    ] {
+        let args = vec![format!("http://127.0.0.1:{}{path}", f.port)];
+        let out = tokio::task::spawn_blocking(move || run_cli(args))
+            .await
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(why), "{path}: {stderr}");
+    }
+}
