@@ -6,9 +6,11 @@ rust-version = "1.88"
 description = "Crawl a website and build a wordlist from its text"
 license = "MIT"
 repository = "https://github.com/rangertaha/cewl-rs"
+homepage = "https://rangertaha.github.io/cewl-rs/"
 readme = "README.md"
 keywords = ["wordlist", "crawler", "spider", "security"]
-categories = ["command-line-utilities"]
+categories = ["command-line-utilities", "web-programming"]
+include = ["src/**/*.rs", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [dependencies]
 anyhow = "1.0.105"
@@ -35,3 +37,34 @@ path = "tests/e2e/main.rs"
 [profile.release]
 strip = true
 
+[package.metadata.deb]
+maintainer = "Rangertaha"
+copyright = "2026, Rangertaha"
+license-file = ["LICENSE", "0"]
+extended-description = "Crawls a website and builds a wordlist from the text on its pages."
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/cewl-rs", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/cewl-rs/README.md", "644"],
+    ["LICENSE", "usr/share/doc/cewl-rs/LICENSE", "644"],
+    ["CHANGELOG.md", "usr/share/doc/cewl-rs/CHANGELOG.md", "644"],
+    ["target/assets/cewl-rs.1", "usr/share/man/man1/cewl-rs.1", "644"],
+    ["target/assets/cewl-rs.bash", "usr/share/bash-completion/completions/cewl-rs", "644"],
+    ["target/assets/_cewl-rs", "usr/share/zsh/vendor-completions/_cewl-rs", "644"],
+    ["target/assets/cewl-rs.fish", "usr/share/fish/vendor_completions.d/cewl-rs.fish", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "MIT"
+summary = "Crawl a website and build a wordlist from its text"
+assets = [
+    { source = "target/release/cewl-rs", dest = "/usr/bin/cewl-rs", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/cewl-rs/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/cewl-rs/LICENSE", mode = "644" },
+    { source = "CHANGELOG.md", dest = "/usr/share/doc/cewl-rs/CHANGELOG.md", mode = "644", doc = true },
+    { source = "target/assets/cewl-rs.1", dest = "/usr/share/man/man1/cewl-rs.1", mode = "644", doc = true },
+    { source = "target/assets/cewl-rs.bash", dest = "/usr/share/bash-completion/completions/cewl-rs", mode = "644" },
+    { source = "target/assets/_cewl-rs", dest = "/usr/share/zsh/site-functions/_cewl-rs", mode = "644" },
+    { source = "target/assets/cewl-rs.fish", dest = "/usr/share/fish/vendor_completions.d/cewl-rs.fish", mode = "644" },
+]
