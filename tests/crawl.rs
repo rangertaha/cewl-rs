@@ -65,6 +65,7 @@ fn page(f: &Fixture, path: &str) -> Response {
             <a href="http://localhost:{port}/offsite">Elsewhere</a>
             <a href="mailto:Owner@Example.test">Mail</a>
             <a href="/to-private"></a><a href="/to-offsite"></a><a href="/"></a>
+            <a href="/%70rivate/hidden"></a>
             </body></html>"#
         ))
         .into_response(),
@@ -177,6 +178,8 @@ async fn default_crawl() {
     assert_eq!(p[0], "/robots.txt");
     assert_eq!(p.iter().filter(|x| *x == "/robots.txt").count(), 1);
     assert!(!p.contains(&"/private/hidden".to_string()));
+    // the same path with an escaped letter is disallowed too
+    assert!(!p.contains(&"/%70rivate/hidden".to_string()), "{p:?}");
 }
 
 #[tokio::test]

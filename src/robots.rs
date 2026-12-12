@@ -114,23 +114,28 @@ fn product_token(user_agent: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Percent-encodes non-ASCII bytes and uppercases existing %xx escapes, so
-/// `/café`, `/caf%c3%a9` and `/caf%C3%A9` compare equal (RFC 9309, 2.2.2).
+/// Percent-encodes non-ASCII bytes, uppercases existing %xx escapes and
+/// decodes the escapes of unreserved characters, so `/café`, `/caf%c3%a9` and
+/// `/caf%C3%A9` compare equal, and so do `/~a` and `/%7Ea` (RFC 9309, 2.2.2).
 fn normalize(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
+        let escaped = (b == b'%')
+            .then(|| std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok())
+            .flatten()
+            .filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()))
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
         if b >= 0x80 {
             out.push_str(&format!("%{b:02X}"));
-        } else if b == b'%'
-            && bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-            && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit)
-        {
-            out.push('%');
-            out.push(bytes[i + 1].to_ascii_uppercase() as char);
-            out.push(bytes[i + 2].to_ascii_uppercase() as char);
+        } else if let Some(c) = escaped {
+            if c.is_ascii_alphanumeric() || b"-._~".contains(&c) {
+                out.push(c as char);
+            } else {
+                out.push_str(&format!("%{c:02X}"));
+            }
             i += 2;
         } else {
             out.push(b as char);
@@ -220,6 +225,23 @@ Disallow: /
         assert!(!r.allowed("/caf%c3%a9/x"));
         assert!(!r.allowed("/a%3Cb"));
         assert!(r.allowed("/cafe"));
+    }
+
+    #[test]
+    fn escaped_unreserved_characters_are_decoded() {
+        let r = Robots::parse(
+            "User-agent: *\nDisallow: /private/\nDisallow: /%7Ejoe\nDisallow: /a%2fb\n",
+            "x",
+        );
+        // the server sees /%70rivate/ as /private/
+        assert!(!r.allowed("/%70rivate/x"));
+        assert!(!r.allowed("/%70%72ivate/"));
+        assert!(!r.allowed("/~joe/x"));
+        assert!(!r.allowed("/%7ejoe"));
+        // reserved characters stay escaped: /a%2Fb is not /a/b
+        assert!(!r.allowed("/a%2Fb"));
+        assert!(r.allowed("/a/b"));
+        assert!(r.allowed("/%2Aprivate/"));
     }
 
     #[test]
