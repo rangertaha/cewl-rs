@@ -303,13 +303,19 @@ async fn robots_from_response(
     robots_url: &Url,
     user_agent: &str,
 ) -> Robots {
-    match resp {
+    // A body cut off by a network error counts as a failed request.
+    let resp = match resp {
         Ok(resp) if resp.status().is_success() => {
             match read_limited(resp, MAX_ROBOTS_BYTES).await {
-                Ok((body, _)) => Robots::parse(&String::from_utf8_lossy(&body), user_agent),
-                Err(_) => Robots::allow_all(),
+                Ok((body, _)) => {
+                    return Robots::parse(&String::from_utf8_lossy(&body), user_agent);
+                }
+                Err(e) => Err(e),
             }
         }
+        other => other,
+    };
+    match resp {
         Ok(resp) if resp.status().is_server_error() => {
             eprintln!(
                 "warning: {robots_url} returned {}, treating site as disallowed",

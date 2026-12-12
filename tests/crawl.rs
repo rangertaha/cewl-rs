@@ -868,8 +868,6 @@ async fn robots_txt_without_usable_answer_allows_the_site() {
         &b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
         // a redirect to a non-http URL
         b"HTTP/1.1 302 Found\r\nLocation: ftp://127.0.0.1/robots.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        // the body ends before its Content-Length
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nUser-agent: *\nDisallow: /\n",
         // not found
         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     ] {
@@ -877,6 +875,18 @@ async fn robots_txt_without_usable_answer_allows_the_site() {
         assert_eq!(r.pages.len(), 1, "{}", String::from_utf8_lossy(robots));
         assert!(has(&r, "pageword"));
     }
+}
+
+#[tokio::test]
+async fn robots_txt_cut_off_by_a_network_error_disallows_the_site() {
+    // The body ends before its Content-Length. Like a failed request, that's
+    // a network error, so the site counts as disallowed (RFC 9309, 2.3.1.4).
+    let (r, log) = crawl_with_robots(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nUser-agent: *\nAllow: /\n",
+    )
+    .await;
+    assert!(r.pages.is_empty());
+    assert_eq!(log, ["GET /robots.txt HTTP/1.1"]);
 }
 
 #[tokio::test]
