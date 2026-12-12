@@ -267,6 +267,24 @@ Disallow: /
     }
 
     #[test]
+    fn rule_order_does_not_matter() {
+        for txt in [
+            "User-agent: *\nDisallow: /a/b\nAllow: /a\n",
+            "User-agent: *\nAllow: /a\nDisallow: /a/b\n",
+        ] {
+            let r = Robots::parse(txt, "x");
+            assert!(!r.allowed("/a/b/c"), "{txt}");
+            assert!(r.allowed("/a/c"), "{txt}");
+        }
+        for txt in [
+            "User-agent: *\nAllow: /p\nDisallow: /p\n",
+            "User-agent: *\nDisallow: /p\nAllow: /p\n",
+        ] {
+            assert!(Robots::parse(txt, "x").allowed("/p"), "{txt}");
+        }
+    }
+
+    #[test]
     fn user_agent_match_ignores_case_and_version() {
         let txt = "User-agent: *\nDisallow: /all\n\nUser-agent: MyBot\nDisallow: /mine\n";
         let r = Robots::parse(txt, "mybot/2.0 (+https://x.test)");

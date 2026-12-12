@@ -297,6 +297,29 @@ mod tests {
     }
 
     #[test]
+    fn meta_charset_edge_cases() {
+        // a <meta> without a charset is skipped, the next one is used
+        let body = b"<meta name=viewport content=x><meta charset=latin1><p>gar\xe7on</p>";
+        assert!(decode_html(body, "text/html").contains("gar\u{e7}on"));
+        // an unknown label in the header falls back to the meta tag
+        assert!(decode_html(body, "text/html; charset=nonsense").contains("gar\u{e7}on"));
+        // http-equiv with a quoted charset and no closing '>'
+        let body = b"<meta http-equiv=content-type content='text/html; charset=\"windows-1252\"' \x93q\x94";
+        assert!(decode_html(body, "").contains("\u{201c}q\u{201d}"));
+        // charset without '=' or past the first 1024 bytes is ignored
+        assert!(decode_html(b"<meta charset latin1>\xe7", "").contains('\u{fffd}'));
+        let late = [&b" ".repeat(1024)[..], b"<meta charset=latin1>\xe7"].concat();
+        assert!(decode_html(&late, "").contains('\u{fffd}'));
+    }
+
+    #[test]
+    fn unusable_base_href_falls_back_to_the_page_url() {
+        let html = r#"<head><base href="http://[bad"></head><a href="a.html">a</a>"#;
+        let page = parse_html(html, &url(), false);
+        assert_eq!(page.links[0].as_str(), "http://example.test/dir/a.html");
+    }
+
+    #[test]
     fn deeply_nested_page_does_not_overflow_the_stack() {
         let html = format!("{}deep words<a href=\"/x\">x</a>", "<span>".repeat(100_000));
         let page = parse_html(&html, &url(), false);

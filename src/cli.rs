@@ -237,6 +237,13 @@ mod tests {
     }
 
     #[test]
+    fn config_needs_a_url() {
+        let args = Args::try_parse_from(["cewl-rs", "--man"]).unwrap();
+        let err = args.to_config().unwrap_err();
+        assert_eq!(err.to_string(), "missing URL");
+    }
+
+    #[test]
     fn http_proxies_are_accepted() {
         for p in [
             "http://127.0.0.1:8080",

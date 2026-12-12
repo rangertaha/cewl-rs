@@ -551,4 +551,35 @@ mod tests {
         cfg.headers = vec!["X-Test: ok".into()];
         assert!(build_client(&cfg).is_ok());
     }
+
+    #[test]
+    fn parse_header_errors_name_the_problem() {
+        let err = |h: &str| format!("{:#}", parse_header(h).unwrap_err());
+        assert!(err("NoColon").contains("should look like"));
+        assert!(err("Bad Name: x").contains("invalid header name"));
+        assert!(err("X-Test: a\u{1}b").contains("invalid header value"));
+        let (name, value) = parse_header("  X-Test :  spaced  ").unwrap();
+        assert_eq!(
+            (name.as_str(), value.to_str().unwrap()),
+            ("x-test", "spaced")
+        );
+        // the value may itself contain colons
+        assert_eq!(parse_header("Referer: http://a/").unwrap().1, "http://a/");
+    }
+
+    #[tokio::test]
+    async fn bad_config_is_an_error_before_any_request() {
+        let start = Url::parse("http://127.0.0.1:9/").unwrap();
+        let mut cfg = Config::new(start.clone());
+        cfg.proxy = Some("::bad".into());
+        let err = crawl(&cfg).await.unwrap_err();
+        assert!(format!("{err:#}").contains("invalid proxy URL"), "{err:#}");
+        let mut cfg = Config::new(start);
+        cfg.headers = vec!["X-Test: a\nb".into()];
+        let err = crawl(&cfg).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid header value"),
+            "{err:#}"
+        );
+    }
 }
