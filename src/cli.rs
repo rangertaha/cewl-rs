@@ -87,7 +87,7 @@ pub struct Args {
     pub insecure: bool,
 
     /// Number of requests to run at once
-    #[arg(short = 't', long, default_value_t = 4)]
+    #[arg(short = 't', long, default_value_t = 4, value_parser = at_least_one::<usize>)]
     pub concurrency: usize,
 
     /// Delay between requests in milliseconds
@@ -265,6 +265,7 @@ mod tests {
             &["cewl-rs", "-u", "bad\nagent", "http://127.0.0.1/"],
             &["cewl-rs", "--timeout", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--max-pages", "0", "http://127.0.0.1/"],
+            &["cewl-rs", "-t", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--max-pages", "-1", "http://127.0.0.1/"],
             &["cewl-rs", "--timeout", "ten", "http://127.0.0.1/"],
         ] {
