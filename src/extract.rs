@@ -70,10 +70,12 @@ pub fn parse_html(body: &str, page_url: &Url, attrs: bool) -> Page {
     let doc = Html::parse_document(body);
     let mut page = Page::default();
 
+    // Like browsers, a data: or javascript: base is ignored.
     let base = doc
         .select(&scraper::Selector::parse("base[href]").unwrap())
         .next()
         .and_then(|b| page_url.join(b.attr("href")?).ok())
+        .filter(|b| !matches!(b.scheme(), "data" | "javascript"))
         .unwrap_or_else(|| page_url.clone());
 
     let mut line = String::new();
@@ -326,6 +328,20 @@ mod tests {
         let html = r#"<head><base href="http://example.test/other/"></head><a href="a.html">a</a>"#;
         let page = parse_html(html, &url(), false);
         assert_eq!(page.links[0].as_str(), "http://example.test/other/a.html");
+    }
+
+    #[test]
+    fn javascript_and_data_base_href_are_ignored() {
+        for base in ["javascript:void(0)", "data:text/html,x", " JavaScript:x"] {
+            let html = format!(r#"<head><base href="{base}"></head><a href="a.html">a</a>"#);
+            let links: Vec<_> = parse_html(&html, &url(), false).links;
+            assert_eq!(links.len(), 1, "{base}");
+            assert_eq!(
+                links[0].as_str(),
+                "http://example.test/dir/a.html",
+                "{base}"
+            );
+        }
     }
 
     #[test]
