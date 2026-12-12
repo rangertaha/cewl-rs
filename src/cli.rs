@@ -73,7 +73,8 @@ pub struct Args {
     pub user_agent: String,
 
     /// Extra request header, e.g. "Cookie: a=b" (can be repeated).
-    /// Authorization, Cookie and Proxy-Authorization are only sent to the start host
+    /// Authorization and Cookie are only sent to the start host, Proxy-Authorization
+    /// only to --proxy
     #[arg(short = 'H', long = "header", value_name = "HEADER", value_parser = check_header)]
     pub headers: Vec<String>,
 

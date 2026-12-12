@@ -569,7 +569,8 @@ async fn credentials_stay_on_the_start_host() {
             .iter()
             .all(|l| l.contains("authorization=Bearer secret")
                 && l.contains("cookie=session=secret")
-                && l.contains("proxy-authorization=Basic secret")),
+                // only ever sent to a --proxy
+                && !l.contains("proxy-authorization")),
         "{start_log:?}"
     );
     assert!(!other_log.is_empty());
@@ -715,4 +716,69 @@ async fn cli_says_why_the_start_page_was_skipped() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains(why), "{path}: {stderr}");
     }
+}
+
+/// A fake HTTP proxy. Logs the request line and Proxy-Authorization of each
+/// request, answers plain requests itself and refuses CONNECT tunnels, so
+/// nothing is fetched from the target address.
+async fn start_fake_proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = log.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let mut lines = head.lines();
+                let first = lines.next().unwrap_or_default().to_string();
+                let auth = lines
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("proxy-authorization"))
+                    .map(|(_, v)| v.trim().to_string());
+                seen.lock().unwrap().push(format!("{first} {auth:?}"));
+                let resp: &[u8] = if first.starts_with("CONNECT ") {
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
+                } else if first.contains("/robots.txt ") {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<p>proxiedword</p>\n"
+                };
+                let _ = sock.write_all(resp).await;
+            });
+        }
+    });
+    (port, log)
+}
+
+#[tokio::test]
+async fn proxy_authorization_goes_to_the_proxy() {
+    let (port, log) = start_fake_proxy().await;
+    for target in ["http://127.0.0.2:9/", "https://127.0.0.2:9/"] {
+        let mut cfg = Config::new(Url::parse(target).unwrap());
+        cfg.proxy = Some(format!("http://127.0.0.1:{port}"));
+        cfg.headers = vec!["Proxy-Authorization: Basic secret".into()];
+        let r = crawl(&cfg).await.unwrap();
+        assert_eq!(has(&r, "proxiedword"), target.starts_with("http:"));
+    }
+    let log = log.lock().unwrap();
+    assert!(log.len() >= 3, "{log:?}");
+    for line in log.iter() {
+        assert!(line.ends_with("Some(\"Basic secret\")"), "{log:?}");
+    }
+    // the https target is reached through a tunnel that must carry the header
+    assert!(
+        log.iter().any(|l| l.starts_with("CONNECT 127.0.0.2:9 ")),
+        "{log:?}"
+    );
 }

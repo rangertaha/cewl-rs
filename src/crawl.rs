@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
+use reqwest::header::{
+    CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION, PROXY_AUTHORIZATION,
+};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use url::Url;
@@ -127,10 +129,16 @@ pub fn parse_header(h: &str) -> Result<(HeaderName, HeaderValue)> {
 
 /// Headers that carry credentials. Like curl and browsers, these are only sent
 /// to the start host, never to another host after a redirect or offsite link.
-const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization"];
+const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie"];
 
 fn is_credential(name: &HeaderName) -> bool {
     CREDENTIAL_HEADERS.contains(&name.as_str())
+}
+
+/// Proxy-Authorization from `-H` is only ever sent to the `--proxy`, also in
+/// the CONNECT request that opens a tunnel for https, never to a site.
+fn is_proxy_auth(name: &HeaderName) -> bool {
+    name == PROXY_AUTHORIZATION
 }
 
 /// The client plus the -H credential headers, which are added per request
@@ -178,9 +186,12 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let mut headers = HeaderMap::new();
+    let mut proxy_auth = None;
     for h in &cfg.headers {
         let (name, value) = parse_header(h)?;
-        if !is_credential(&name) {
+        if is_proxy_auth(&name) {
+            proxy_auth = Some(value);
+        } else if !is_credential(&name) {
             headers.append(name, value);
         }
     }
@@ -193,8 +204,18 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
         // and robots.txt checks as links.
         .redirect(reqwest::redirect::Policy::none())
         .tls_danger_accept_invalid_certs(cfg.insecure);
-    if let Some(p) = &cfg.proxy {
-        builder = builder.proxy(reqwest::Proxy::all(p).context("invalid proxy URL")?);
+    match (&cfg.proxy, proxy_auth) {
+        (Some(p), auth) => {
+            let mut proxy = reqwest::Proxy::all(p).context("invalid proxy URL")?;
+            if let Some(auth) = auth {
+                proxy = proxy.custom_http_auth(auth);
+            }
+            builder = builder.proxy(proxy);
+        }
+        (None, Some(_)) => {
+            eprintln!("warning: Proxy-Authorization is only sent to a --proxy, ignoring it");
+        }
+        (None, None) => {}
     }
     Ok(builder.build()?)
 }

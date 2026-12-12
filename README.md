@@ -135,7 +135,8 @@ Other options:
     --attrs            also read alt/title attributes and meta description/keywords
 -u, --user-agent       default "cewl-rs/0.1.0 (+https://github.com/rangertaha/cewl-rs)"
 -H, --header           extra header, e.g. -H "Cookie: a=b", can be repeated
-                       (Authorization, Cookie and Proxy-Authorization only go to the start host)
+                       (Authorization and Cookie only go to the start host,
+                       Proxy-Authorization only to --proxy)
     --proxy            HTTP or HTTPS proxy URL
 -k, --insecure         don't verify TLS certificates
 -t, --concurrency      requests at once (default 4)
@@ -146,7 +147,7 @@ Other options:
     --man              print the man page
 ```
 
-Authorization, Cookie and Proxy-Authorization headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. Other `-H` headers are sent everywhere.
+Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
 
 Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
 
