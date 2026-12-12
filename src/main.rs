@@ -1,8 +1,8 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 
-use anyhow::{Context, Result};
-use clap::Parser;
+use anyhow::{Context, Result, bail};
+use clap::{CommandFactory, Parser};
 
 use cewl_rs::cli::Args;
 use cewl_rs::{crawl, output};
@@ -10,8 +10,20 @@ use cewl_rs::{crawl, output};
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(shell) = args.completions {
+        clap_complete::generate(shell, &mut Args::command(), "cewl-rs", &mut io::stdout());
+        return Ok(());
+    }
+    if args.man {
+        clap_mangen::Man::new(Args::command()).render(&mut io::stdout())?;
+        return Ok(());
+    }
+
     let cfg = args.to_config()?;
     let result = crawl::crawl(&cfg).await?;
+    if result.pages.is_empty() {
+        bail!("no pages could be fetched from {}", cfg.start);
+    }
 
     if cfg.verbose {
         eprintln!(

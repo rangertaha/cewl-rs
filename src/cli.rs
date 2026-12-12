@@ -10,10 +10,15 @@ use crate::words::WordOptions;
 
 /// Crawl a website and build a wordlist from its text.
 #[derive(Debug, Parser)]
-#[command(name = "cewl-rs", version)]
+#[command(
+    name = "cewl-rs",
+    version,
+    after_help = "Exit status: 0 on success, 1 on errors (including when no page could be fetched), 2 on usage errors.\nOnly crawl sites you are allowed to."
+)]
 pub struct Args {
     /// URL to start crawling from
-    pub url: String,
+    #[arg(required_unless_present_any = ["completions", "man"])]
+    pub url: Option<String>,
 
     /// How many links deep to follow from the start page
     #[arg(short, long, default_value_t = 2)]
@@ -102,11 +107,20 @@ pub struct Args {
     /// Print progress to stderr
     #[arg(short, long)]
     pub verbose: bool,
+
+    /// Print shell completions for SHELL and exit
+    #[arg(long, value_name = "SHELL", exclusive = true)]
+    pub completions: Option<clap_complete::Shell>,
+
+    /// Print the man page and exit
+    #[arg(long, exclusive = true)]
+    pub man: bool,
 }
 
 impl Args {
     pub fn to_config(&self) -> Result<Config> {
-        let start = Url::parse(&self.url).with_context(|| format!("invalid URL {:?}", self.url))?;
+        let url = self.url.as_deref().context("missing URL")?;
+        let start = Url::parse(url).with_context(|| format!("invalid URL {url:?}"))?;
         let mut cfg = Config::new(start);
         cfg.depth = self.depth;
         cfg.offsite = self.offsite;
@@ -168,6 +182,14 @@ mod tests {
         assert_eq!(cfg.headers, ["X-A: 1", "X-B: 2"]);
         assert_eq!(cfg.max_pages, Some(3));
         assert_eq!(cfg.delay, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn completions_without_url() {
+        let args = Args::try_parse_from(["cewl-rs", "--completions", "bash"]).unwrap();
+        assert!(args.url.is_none());
+        assert!(Args::try_parse_from(["cewl-rs"]).is_err());
+        assert!(Args::try_parse_from(["cewl-rs", "--man", "http://x.test/"]).is_err());
     }
 
     #[test]
