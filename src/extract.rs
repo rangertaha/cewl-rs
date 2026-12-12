@@ -176,7 +176,7 @@ fn push_link(href: &str, base: &Url, page: &mut Page) {
         .map(|_| &href[7..])
     {
         let addr = rest.split('?').next().unwrap_or_default();
-        page.emails.extend(find_emails(addr));
+        page.emails.extend(find_emails(&percent_decode(addr)));
         return;
     }
     if let Ok(mut url) = base.join(href)
@@ -185,6 +185,30 @@ fn push_link(href: &str, base: &Url, page: &mut Page) {
         url.set_fragment(None);
         page.links.push(url);
     }
+}
+
+/// Decodes %xx escapes, as found in mailto: links.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .filter(|h| bytes[i] == b'%' && h.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match hex {
+            Some(b) => {
+                out.push(b);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn is_local_char(c: char) -> bool {
@@ -322,6 +346,24 @@ mod tests {
             <a href="mailto:info@example.test?subject=hi">mail us</a>"#;
         let page = parse_html(html, &url(), false);
         assert_eq!(page.emails, ["info@example.test", "sales@example.test"]);
+    }
+
+    #[test]
+    fn mailto_is_percent_decoded() {
+        let html = r#"<a href="mailto:%20info@example.test">a</a>
+            <a href="MAILTO:john%40example.test,%3Cjane@example.test%3E?cc=x@example.test">b</a>
+            <a href="mailto:%+fbob@example.test%">c</a>"#;
+        let page = parse_html(html, &url(), false);
+        assert_eq!(
+            page.emails,
+            [
+                // not an escape, so kept as written
+                "%+fbob@example.test",
+                "info@example.test",
+                "jane@example.test",
+                "john@example.test"
+            ]
+        );
     }
 
     #[test]
