@@ -118,7 +118,7 @@ The names are read from the same fields CeWL gets from exiftool:
 * Word, Excel and PowerPoint 2007 and later (docx, xlsx, pptx and the other x and m types): creator and last modified by
 * Word, Excel and PowerPoint 97-2003 (doc, xls, ppt): author and last saved by
 
-A link is read as a document when its extension is one of those CeWL reads (pdf, doc, docx, xls, ppt and the like) or its content type says PDF or Office. Up to 20 MB of each is read, in memory, so CeWL's `--meta-temp-dir` is accepted and ignored. Documents follow the same robots.txt, offsite, `--exclude` and `--allowed` rules as pages, but their text isn't added to the words. The names come after the emails, under a `Meta data found:` line, or go to `--meta-file` (also `--meta_file`, which implies `-a`). With `--json` they are in a `metadata` list.
+A link is read as a document when its extension is one of those CeWL reads (pdf, doc, docx, xls, ppt and the like) or its content type says PDF or Office. Up to 20 MB of each is read, in memory, so CeWL's `--meta-temp-dir` and `-k`/`--keep` are accepted and ignored. Documents follow the same robots.txt, offsite, `--exclude` and `--allowed` rules as pages, but their text isn't added to the words. The names come after the emails, under a `Meta data found:` line, or go to `--meta-file` (also `--meta_file`, which implies `-a`). With `--json` they are in a `metadata` list.
 
 `-v` prints what it fetches and skips to stderr:
 
@@ -182,7 +182,7 @@ Other options:
                        Proxy-Authorization only to --proxy)
     --auth-type        basic or digest, with --auth-user and --auth-pass
     --proxy            HTTP or HTTPS proxy URL
--k, --insecure         don't verify TLS certificates
+    --insecure         don't verify TLS certificates
 -t, --concurrency      requests at once (default 4)
     --delay            milliseconds between requests
     --timeout          request timeout in seconds (default 10)

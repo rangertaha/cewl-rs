@@ -138,8 +138,13 @@ pub struct Args {
     pub proxy: Option<String>,
 
     /// Don't verify TLS certificates
-    #[arg(short = 'k', long)]
+    #[arg(long)]
     pub insecure: bool,
+
+    /// Accepted for CeWL's -k/--keep and ignored (CeWL keeps the documents
+    /// it downloads for -a; cewl-rs reads them in memory)
+    #[arg(short = 'k', long)]
+    pub keep: bool,
 
     /// Number of requests to run at once
     #[arg(short = 't', long, default_value_t = 4, value_parser = at_least_one::<usize>)]
@@ -303,7 +308,7 @@ mod tests {
             "X-A: 1",
             "-H",
             "X-B: 2",
-            "-k",
+            "--insecure",
             "--ignore-robots",
             "--max-pages",
             "3",
@@ -371,6 +376,17 @@ mod tests {
         let args = Args::try_parse_from(["cewl-rs", "-o", "http://127.0.0.1/"]).unwrap();
         assert!(args.offsite && args.output.is_none());
         assert_eq!(args.url.unwrap().as_str(), "http://127.0.0.1/");
+    }
+
+    #[test]
+    fn short_k_is_cewl_keep_not_insecure() {
+        // CeWL's -k keeps downloaded documents; it must not turn off TLS checks
+        let args = Args::try_parse_from(["cewl-rs", "-k", "http://127.0.0.1/"]).unwrap();
+        assert!(!args.to_config().unwrap().insecure);
+        let args = Args::try_parse_from(["cewl-rs", "--keep", "http://127.0.0.1/"]).unwrap();
+        assert!(!args.to_config().unwrap().insecure);
+        let args = Args::try_parse_from(["cewl-rs", "--insecure", "http://127.0.0.1/"]).unwrap();
+        assert!(args.to_config().unwrap().insecure);
     }
 
     #[test]
