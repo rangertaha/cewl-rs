@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--convert-umlauts` turns ä, ö, ü and ß (and the capitals) into ae, oe, ue and ss, like CeWL, in words and word groups
 - `-n`/`--no-words` leaves out the words and groups, like CeWL, e.g. to only collect emails or metadata
 - CeWL's `--proxy_host`, `--proxy_port`, `--proxy_username` and `--proxy_password` (also with dashes), as another way to give `--proxy`
+- CeWL's `--keep-js`, `--keep-css` and `--capture-*` options, which cewl-rs doesn't support, give an error that names them
 
 ### Changed
 

@@ -215,7 +215,7 @@ CeWL's `--proxy_host`, `--proxy_port` (default 8080), `--proxy_username` and `--
 
 Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables (or their lowercase forms) are used, like curl does. Only http and https proxies are supported.
 
-Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
+CeWL's `--keep-js`, `--keep-css` and `--capture-*` options aren't supported; they fail with an error that says so. Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
 
 Ctrl-C (SIGINT) or SIGTERM stops the crawl and writes the words found so far, then exits with 130 or 143. A second signal exits at once.
 

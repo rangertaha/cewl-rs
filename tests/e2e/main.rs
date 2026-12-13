@@ -225,6 +225,37 @@ fn no_words() {
 }
 
 #[test]
+fn unsupported_cewl_options_are_named() {
+    // never contacted: the options are rejected before any request
+    let url = "http://127.0.0.1:9/";
+    for (args, name) in [
+        (&["--keep-js", url][..], "--keep-js"),
+        (&["-v", "--keep-css", url], "--keep-css"),
+        (&["--capture-paths", url], "--capture-paths"),
+        (&["--capture-subdomains", url], "--capture-subdomains"),
+        (&["--capture-domain", url], "--capture-domain"),
+        (&["--capture-url-structure", url], "--capture-url-structure"),
+    ] {
+        let out = run_full(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(name), "{args:?}: {stderr}");
+        assert!(stderr.contains("not supported"), "{args:?}: {stderr}");
+    }
+    // -k/--keep and --meta-temp-dir are accepted and do nothing
+    let site = server::start();
+    assert_eq!(run(&["-k", &site.url]), expected("default.txt"));
+    assert_eq!(run(&["--keep", &site.url]), expected("default.txt"));
+    let dir = scratch("meta-temp");
+    let dir = dir.to_str().unwrap();
+    assert_eq!(
+        run(&["--meta-temp-dir", dir, &site.url]),
+        expected("default.txt")
+    );
+}
+
+#[test]
 fn completions_and_man_page() {
     for shell in ["bash", "zsh", "fish"] {
         let out = run(&["--completions", shell]);
