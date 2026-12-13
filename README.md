@@ -188,6 +188,8 @@ Other options:
                        Proxy-Authorization only to --proxy)
     --auth-type        basic or digest, with --auth-user and --auth-pass
     --proxy            HTTP or HTTPS proxy URL
+    --proxy-host       proxy host, with --proxy-port, --proxy-username and
+                       --proxy-password (CeWL's --proxy_host and so on)
     --insecure         don't verify TLS certificates
 -t, --concurrency      requests at once (default 4)
     --delay            milliseconds between requests
@@ -208,6 +210,8 @@ Authorization and Cookie headers given with `-H` are only sent to the start host
 ```
 $ cewl-rs --auth-type digest --auth-user admin --auth-pass s3cret http://127.0.0.1:8000/
 ```
+
+CeWL's `--proxy_host`, `--proxy_port` (default 8080), `--proxy_username` and `--proxy_password` also work (or `--proxy-host` and so on). They make the same proxy URL as `--proxy http://user:pass@host:port`.
 
 Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables (or their lowercase forms) are used, like curl does. Only http and https proxies are supported.
 

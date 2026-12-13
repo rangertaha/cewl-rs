@@ -142,8 +142,40 @@ pub struct Args {
 
     /// HTTP or HTTPS proxy URL, e.g. http://127.0.0.1:8080. Without it the
     /// HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY variables are used
-    #[arg(long, value_parser = check_proxy)]
+    #[arg(long, value_parser = check_proxy, conflicts_with = "proxy_host")]
     pub proxy: Option<String>,
+
+    /// HTTP proxy host, the same as --proxy http://HOST:PORT
+    #[arg(long, visible_alias = "proxy_host", value_name = "HOST")]
+    pub proxy_host: Option<String>,
+
+    /// Port for --proxy-host
+    #[arg(
+        long,
+        visible_alias = "proxy_port",
+        value_name = "PORT",
+        default_value_t = 8080,
+        requires = "proxy_host"
+    )]
+    pub proxy_port: u16,
+
+    /// User name for --proxy-host
+    #[arg(
+        long,
+        visible_alias = "proxy_username",
+        value_name = "USER",
+        requires = "proxy_host"
+    )]
+    pub proxy_username: Option<String>,
+
+    /// Password for --proxy-username
+    #[arg(
+        long,
+        visible_alias = "proxy_password",
+        value_name = "PASS",
+        requires = "proxy_username"
+    )]
+    pub proxy_password: Option<String>,
 
     /// Don't verify TLS certificates
     #[arg(long)]
@@ -260,6 +292,36 @@ fn check_proxy(s: &str) -> Result<String, String> {
 }
 
 impl Args {
+    /// The proxy URL from --proxy, or from --proxy-host and its companions.
+    fn proxy_url(&self) -> Result<Option<String>> {
+        let Some(host) = &self.proxy_host else {
+            return Ok(self.proxy.clone());
+        };
+        // An IPv6 address needs brackets in a URL.
+        let host_part = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        };
+        let mut url = Url::parse(&format!("http://{host_part}:{}", self.proxy_port))
+            .ok()
+            .filter(|u| {
+                u.host_str().is_some_and(|h| !h.is_empty())
+                    && u.path() == "/"
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.query().is_none()
+                    && u.fragment().is_none()
+            })
+            .with_context(|| format!("--proxy-host {host:?} is not a host name or address"))?;
+        if let Some(user) = &self.proxy_username {
+            // These percent-encode the values; they can't fail for an http URL.
+            let _ = url.set_username(user);
+            let _ = url.set_password(self.proxy_password.as_deref());
+        }
+        Ok(Some(url.to_string()))
+    }
+
     pub fn to_config(&self) -> Result<Config> {
         let start = self.url.clone().context("missing URL")?;
         let mut cfg = Config::new(start);
@@ -294,7 +356,7 @@ impl Args {
                 pass: pass.clone(),
             });
         }
-        cfg.proxy = self.proxy.clone();
+        cfg.proxy = self.proxy_url()?;
         cfg.insecure = self.insecure;
         cfg.timeout = Duration::from_secs(self.timeout);
         cfg.verbose = self.verbose;
@@ -416,6 +478,74 @@ mod tests {
         ] {
             let args = Args::try_parse_from(["cewl-rs", given]).unwrap();
             assert_eq!(args.url.unwrap().as_str(), want, "{given}");
+        }
+    }
+
+    fn proxy_of(args: &[&str]) -> Result<Option<String>> {
+        let mut argv = vec!["cewl-rs"];
+        argv.extend_from_slice(args);
+        argv.push("http://127.0.0.1/");
+        Ok(Args::try_parse_from(&argv)?.to_config()?.proxy)
+    }
+
+    #[test]
+    fn cewl_proxy_options() {
+        for (args, want) in [
+            (&["--proxy_host", "127.0.0.1"][..], "http://127.0.0.1:8080/"),
+            (
+                &["--proxy-host", "proxy.test", "--proxy-port", "3128"],
+                "http://proxy.test:3128/",
+            ),
+            (
+                &["--proxy_host", "::1", "--proxy_port", "1"],
+                "http://[::1]:1/",
+            ),
+            (&["--proxy_host", "[::1]"], "http://[::1]:8080/"),
+            (
+                &[
+                    "--proxy_host",
+                    "127.0.0.1",
+                    "--proxy_username",
+                    "u@x",
+                    "--proxy_password",
+                    "p:w/",
+                ],
+                "http://u%40x:p%3Aw%2F@127.0.0.1:8080/",
+            ),
+            (
+                &["--proxy-host", "127.0.0.1", "--proxy-username", "u"],
+                "http://u@127.0.0.1:8080/",
+            ),
+        ] {
+            assert_eq!(proxy_of(args).unwrap().as_deref(), Some(want), "{args:?}");
+        }
+        // without any, the environment variables are used as before
+        assert_eq!(proxy_of(&[]).unwrap(), None);
+    }
+
+    #[test]
+    fn bad_cewl_proxy_options() {
+        for args in [
+            &["--proxy-host", "a/b"][..],
+            &["--proxy-host", "http://127.0.0.1"],
+            &["--proxy-host", "u@127.0.0.1"],
+            &["--proxy-host", ""],
+        ] {
+            let err = proxy_of(args).unwrap_err();
+            assert!(err.to_string().contains("--proxy-host"), "{args:?}: {err}");
+        }
+        for args in [
+            &["--proxy", "http://127.0.0.1:1", "--proxy-host", "127.0.0.1"][..],
+            &["--proxy-port", "1"],
+            &["--proxy-username", "u"],
+            &["--proxy-host", "h", "--proxy-password", "p"],
+            &["--proxy-host", "h", "--proxy-port", "70000"],
+        ] {
+            let mut argv = vec!["cewl-rs"];
+            argv.extend_from_slice(args);
+            argv.push("http://127.0.0.1/");
+            let err = Args::try_parse_from(&argv).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{args:?}");
         }
     }
 

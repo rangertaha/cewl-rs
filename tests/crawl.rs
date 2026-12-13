@@ -2128,3 +2128,37 @@ async fn cli_basic_auth_stays_on_the_start_host() {
         "{other_log:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_cewl_proxy_options() {
+    let (port, log) = start_fake_proxy().await;
+    let args = vec![
+        "--proxy_host".into(),
+        "127.0.0.1".into(),
+        "--proxy_port".into(),
+        port.to_string(),
+        "--proxy_username".into(),
+        "u".into(),
+        "--proxy_password".into(),
+        "p".into(),
+        "-d".into(),
+        "0".into(),
+        "http://127.0.0.2:9/".into(),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "proxiedword\n");
+    let log = log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("GET http://127.0.0.2:9/ ")
+                && l.ends_with("Some(\"Basic dTpw\")")),
+        "{log:?}"
+    );
+}
