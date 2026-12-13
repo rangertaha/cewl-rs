@@ -42,6 +42,7 @@ fn word_options() -> impl Strategy<Value = WordOptions> {
             max_len,
             lowercase,
             with_numbers,
+            convert_umlauts: false,
         })
 }
 
@@ -69,6 +70,28 @@ proptest! {
                 prop_assert!(haystack.contains(&w), "{w:?} not in {s:?}");
             }
         }
+    }
+
+    #[test]
+    fn converted_umlauts_are_plain_words_with_replacements(
+        s in prop::collection::vec(
+            prop::sample::select(vec!["a", "Ä", "ä", "Ö", "ö", "Ü", "ü", "ß", "ẞ", "é", "1", " ", ".", "'"]),
+            0..30,
+        ).prop_map(|v| v.concat()),
+        lowercase in any::<bool>(),
+    ) {
+        let plain = WordOptions { min_len: 0, lowercase, ..WordOptions::default() };
+        let want: Vec<String> = tokenize(&s, &plain)
+            .into_iter()
+            .map(|w| {
+                w.replace('ä', "ae").replace('ö', "oe").replace('ü', "ue")
+                    .replace('Ä', "Ae").replace('Ö', "Oe").replace('Ü', "Ue")
+                    .replace('ß', "ss")
+            })
+            .map(|w| if lowercase { w.to_lowercase() } else { w })
+            .collect();
+        let converted = WordOptions { convert_umlauts: true, ..plain };
+        prop_assert_eq!(tokenize(&s, &converted), want);
     }
 
     #[test]

@@ -174,6 +174,7 @@ Other options:
 -m, --min-length       minimum word length (default 3)
 -x, --max-length       maximum word length
     --with-numbers     keep words that contain digits
+    --convert-umlauts  turn ä, ö, ü and ß into ae, oe, ue and ss
 -g, --groups           also list groups of N words next to each other
     --attrs            also read alt/title attributes and meta description/keywords
 -a, --meta             list author names from linked PDF and Office files

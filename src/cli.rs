@@ -53,6 +53,10 @@ pub struct Args {
     #[arg(long)]
     pub with_numbers: bool,
 
+    /// Convert ä, ö, ü and ß to ae, oe, ue and ss
+    #[arg(long)]
+    pub convert_umlauts: bool,
+
     /// Also list groups of N words that appear next to each other
     #[arg(short = 'g', long, value_name = "N", value_parser = at_least_one::<usize>)]
     pub groups: Option<usize>,
@@ -271,6 +275,7 @@ impl Args {
             max_len: self.max_length,
             lowercase: self.lowercase,
             with_numbers: self.with_numbers,
+            convert_umlauts: self.convert_umlauts,
         };
         cfg.groups = self.groups.unwrap_or(0);
         cfg.meta = self.meta || self.meta_file.is_some();
@@ -320,9 +325,11 @@ mod tests {
             "3",
             "--delay",
             "250",
+            "--convert-umlauts",
         ])
         .unwrap();
         let cfg = args.to_config().unwrap();
+        assert!(cfg.words.convert_umlauts);
         assert_eq!(cfg.depth, 1);
         assert_eq!(cfg.words.min_len, 5);
         assert_eq!(cfg.words.max_len, Some(9));
