@@ -215,7 +215,7 @@ pub struct Args {
     #[arg(long)]
     pub ignore_robots: bool,
 
-    /// Print progress to stderr
+    /// Print progress to stdout, like CeWL (to stderr with --json)
     #[arg(short, long, visible_alias = "debug")]
     pub verbose: bool,
 
@@ -410,6 +410,8 @@ impl Args {
         cfg.insecure = self.insecure;
         cfg.timeout = Duration::from_secs(self.timeout);
         cfg.verbose = self.verbose;
+        // Progress goes to stdout like CeWL's, unless stdout carries JSON.
+        cfg.verbose_to_stderr = self.json;
         Ok(cfg)
     }
 }

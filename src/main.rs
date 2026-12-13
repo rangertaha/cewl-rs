@@ -144,21 +144,21 @@ async fn run() -> Result<()> {
     }
 
     if cfg.verbose {
-        eprintln!(
+        cfg.progress(format_args!(
             "{} pages, {} unique words, {} emails",
             result.pages.len(),
             result.words.len(),
             result.emails.len()
-        );
+        ));
         if cfg.groups > 0 {
-            eprintln!("{} unique word groups", result.groups.len());
+            cfg.progress(format_args!("{} unique word groups", result.groups.len()));
         }
         if cfg.meta {
-            eprintln!(
+            cfg.progress(format_args!(
                 "{} documents, {} names in their metadata",
                 result.documents,
                 result.meta.len()
-            );
+            ));
         }
     }
 
