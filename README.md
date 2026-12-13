@@ -84,13 +84,13 @@ careers
 Write the wordlist to a file and print the email addresses found:
 
 ```
-$ cewl-rs -e -o words.txt http://127.0.0.1:8000/
+$ cewl-rs -e -w words.txt http://127.0.0.1:8000/
 hello@harbor-coffee.test
 jobs@harbor-coffee.test
 wholesale@harbor-coffee.test
 ```
 
-Without `-o`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
+Without `-w`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
 
 `-a` also reads the linked PDF and Office files and lists the names in their metadata, like CeWL's `-a`. These are often the usernames of the people who wrote them:
 
@@ -168,7 +168,7 @@ Other options:
 
 ```
 -d, --depth            links to follow from the start page (default 2)
-    --offsite          follow links to other hosts
+-o, --offsite          follow links to other hosts
 -m, --min-length       minimum word length (default 3)
 -x, --max-length       maximum word length
     --with-numbers     keep words that contain digits
@@ -223,7 +223,6 @@ On the fixture site with `-d 2`:
 * With `-a`, both tools found the same 10 names in 14 sample documents from a Kali install (8 PDF, 2 docx, 2 xls, 1 pptx, and a .doc that is really a text file), served on 127.0.0.1. cewl keeps spaces around a name (` XeTeX output ...`); cewl-rs trims them.
 * cewl checks `--allowed` and `--exclude` against the start URL too, so `cewl --allowed '^/blog/' http://site/` fetches nothing. cewl-rs always fetches the start URL and applies them to the links and redirects it follows.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
-* In cewl `-o` means offsite; in cewl-rs it is the output file (`--offsite` is the long flag).
 
 The script also builds a 300 page site and crawls it with both tools. One run on my machine:
 

@@ -131,7 +131,7 @@ async fn run() -> Result<()> {
     let fetched = !result.pages.is_empty() || result.documents > 0;
     if result.interrupted {
         if !fetched {
-            // Nothing to write; any existing -o file is left alone.
+            // Nothing to write; any existing -w file is left alone.
             eprintln!("interrupted before any page was fetched");
             return Ok(());
         }

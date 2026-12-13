@@ -25,15 +25,20 @@ pub struct Args {
     pub depth: usize,
 
     /// Follow links to other hosts
-    #[arg(long)]
+    #[arg(short = 'o', long)]
     pub offsite: bool,
 
     /// Minimum word length
-    #[arg(short = 'm', long = "min-length", default_value_t = 3)]
+    #[arg(
+        short = 'm',
+        long = "min-length",
+        visible_alias = "min_word_length",
+        default_value_t = 3
+    )]
     pub min_length: usize,
 
     /// Maximum word length
-    #[arg(short = 'x', long = "max-length")]
+    #[arg(short = 'x', long = "max-length", visible_alias = "max_word_length")]
     pub max_length: Option<usize>,
 
     /// Show the count for each word
@@ -61,7 +66,7 @@ pub struct Args {
     pub email: bool,
 
     /// Write email addresses to this file instead of stdout (implies -e)
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, visible_alias = "email_file", value_name = "FILE")]
     pub email_file: Option<PathBuf>,
 
     /// Read author names from the metadata of linked PDF and Office documents
@@ -77,7 +82,12 @@ pub struct Args {
     pub meta_temp_dir: Option<PathBuf>,
 
     /// Write the wordlist to this file
-    #[arg(short, long, value_name = "FILE")]
+    #[arg(
+        short = 'w',
+        long = "write",
+        visible_alias = "output",
+        value_name = "FILE"
+    )]
     pub output: Option<PathBuf>,
 
     /// Write words, counts and emails as JSON
@@ -85,7 +95,7 @@ pub struct Args {
     pub json: bool,
 
     /// User agent to send
-    #[arg(short = 'u', long, default_value_t = default_user_agent(), value_parser = check_user_agent)]
+    #[arg(short = 'u', long, visible_alias = "ua", default_value_t = default_user_agent(), value_parser = check_user_agent)]
     pub user_agent: String,
 
     /// Extra request header, e.g. "Cookie: a=b" (can be repeated).
@@ -160,7 +170,7 @@ pub struct Args {
     pub ignore_robots: bool,
 
     /// Print progress to stderr
-    #[arg(short, long)]
+    #[arg(short, long, visible_alias = "debug")]
     pub verbose: bool,
 
     /// Print shell completions for SHELL and exit
@@ -309,6 +319,58 @@ mod tests {
         assert_eq!(cfg.headers, ["X-A: 1", "X-B: 2"]);
         assert_eq!(cfg.max_pages, Some(3));
         assert_eq!(cfg.delay, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn cewl_option_spellings() {
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "-o",
+            "-w",
+            "words.txt",
+            "--ua",
+            "supercow",
+            "--min_word_length",
+            "4",
+            "--max_word_length",
+            "8",
+            "--email_file",
+            "emails.txt",
+            "--debug",
+            "http://127.0.0.1/",
+        ])
+        .unwrap();
+        assert!(args.offsite && args.verbose);
+        assert_eq!(args.output, Some(PathBuf::from("words.txt")));
+        assert_eq!(args.email_file, Some(PathBuf::from("emails.txt")));
+        let cfg = args.to_config().unwrap();
+        assert!(cfg.offsite && cfg.verbose);
+        assert_eq!(cfg.user_agent, "supercow");
+        assert_eq!((cfg.words.min_len, cfg.words.max_len), (4, Some(8)));
+
+        // the long names of the other spellings
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "--offsite",
+            "--write",
+            "a.txt",
+            "-u",
+            "x",
+            "http://127.0.0.1/",
+        ])
+        .unwrap();
+        assert!(args.offsite);
+        assert_eq!(args.output, Some(PathBuf::from("a.txt")));
+        let args = Args::try_parse_from(["cewl-rs", "--output", "b.txt", "http://127.0.0.1/"]);
+        assert_eq!(args.unwrap().output, Some(PathBuf::from("b.txt")));
+    }
+
+    #[test]
+    fn short_o_is_offsite_and_takes_no_value() {
+        // as in CeWL: "-o URL" is offsite plus the URL, not an output file
+        let args = Args::try_parse_from(["cewl-rs", "-o", "http://127.0.0.1/"]).unwrap();
+        assert!(args.offsite && args.output.is_none());
+        assert_eq!(args.url.unwrap().as_str(), "http://127.0.0.1/");
     }
 
     #[test]

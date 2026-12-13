@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basic and digest auth with `--auth-type`, `--auth-user` and `--auth-pass` (also CeWL's `--auth_type` spellings), only sent to the start host
 - `-a`/`--meta` lists the author names in the metadata of linked PDF and Office files (docx, xlsx, pptx and the 97-2003 doc, xls, ppt), like CeWL's `-a`, without exiftool. `--meta-file` (also `--meta_file`) writes them to a file, and `--json` has them in `metadata`
 
+### Changed
+
+- `-o` is `--offsite` and `-w`/`--write` writes the wordlist, as in CeWL (`--output` still works). CeWL's `--ua`, `--min_word_length`, `--max_word_length`, `--email_file` and `--debug` spellings are accepted too
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

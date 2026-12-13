@@ -111,7 +111,7 @@ fn emails_to_file() {
         "-e",
         "--email-file",
         emails.to_str().unwrap(),
-        "-o",
+        "-w",
         words.to_str().unwrap(),
         &site.url,
     ]);
@@ -161,7 +161,7 @@ fn emails_on_stdout_with_output_file() {
     // the README example: words go to the file, emails to stdout without a heading
     let site = server::start();
     let words = scratch(&format!("words-only-{}.txt", site.port));
-    let out = run(&["-e", "-o", words.to_str().unwrap(), &site.url]);
+    let out = run(&["-e", "-w", words.to_str().unwrap(), &site.url]);
     assert_eq!(out, expected("emails.txt"));
     assert_eq!(
         std::fs::read_to_string(&words).unwrap(),
@@ -217,7 +217,7 @@ fn completions_and_man_page() {
 fn unwritable_output_file_is_an_error() {
     let site = server::start();
     let missing = scratch("no-such-dir").join("words.txt");
-    for flag in ["-o", "--email-file"] {
+    for flag in ["-w", "--email-file"] {
         let out = run_full(&[flag, missing.to_str().unwrap(), "-d", "0", &site.url]);
         assert_eq!(out.status.code(), Some(1), "{flag}");
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -247,9 +247,9 @@ fn full_disk_is_an_error() {
         &["--json", "-e", url],
         &["-c", "-e", url],
         // the words fit in the file, the emails then fail on stdout
-        &["-e", "-o", words, url],
-        &["--email-file", "/dev/full", "-o", words, url],
-        &["-o", "/dev/full", url],
+        &["-e", "-w", words, url],
+        &["--email-file", "/dev/full", "-w", words, url],
+        &["-w", "/dev/full", url],
     ] {
         let out = run_into_full_disk(args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
