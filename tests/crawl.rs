@@ -1961,3 +1961,46 @@ async fn meta_on_the_command_line() {
     assert_eq!(v["metadata"].as_array().unwrap().len(), 6);
     assert_eq!(v["pages"], 1);
 }
+
+#[tokio::test]
+async fn no_words_with_meta() {
+    let (port, _) = start_doc_server().await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let names = "Dora Docx\nLee Lastsaved\nOlga Ole\nPaula Pdf\nTyped Author\nWriter 7\n";
+    let run = |args: Vec<String>| async move {
+        let out = tokio::task::spawn_blocking(move || command().args(args).output().unwrap())
+            .await
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // -n -a: only the names, with nothing before them to need a header
+    let out = run(vec![
+        "-n".into(),
+        "-a".into(),
+        "-d".into(),
+        "1".into(),
+        url.clone(),
+    ])
+    .await;
+    assert_eq!(out, names);
+    // -n -e -a: the emails come first without a header, so the names keep theirs
+    let out = run(vec![
+        "-n".into(),
+        "-e".into(),
+        "-a".into(),
+        "-d".into(),
+        "1".into(),
+        url,
+    ])
+    .await;
+    assert!(
+        out.ends_with(&format!("\nMeta data found:\n{names}")),
+        "{out}"
+    );
+    assert!(!out.contains("Email addresses found"), "{out}");
+}

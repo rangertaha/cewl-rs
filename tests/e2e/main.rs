@@ -199,6 +199,32 @@ fn verbose_progress_matches_readme() {
 }
 
 #[test]
+fn no_words() {
+    let site = server::start();
+    // -n alone prints nothing and succeeds
+    assert_eq!(run(&["-n", &site.url]), "");
+    assert_eq!(run(&["--no-words", "-c", &site.url]), "");
+    // as in CeWL, the -g groups are left out too
+    assert_eq!(run(&["-n", "-g", "2", &site.url]), "");
+    // with -e only the emails are printed, without a heading
+    assert_eq!(run(&["-n", "-e", &site.url]), expected("emails.txt"));
+    // the -w file is emptied, like CeWL does
+    let words = scratch(&format!("no-words-{}.txt", site.port));
+    std::fs::write(&words, "old\n").unwrap();
+    assert_eq!(run(&["-n", "-w", words.to_str().unwrap(), &site.url]), "");
+    assert_eq!(std::fs::read_to_string(&words).unwrap(), "");
+    // JSON keeps its shape with an empty word list
+    let out = run(&["-n", "--json", "-e", &site.url]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["pages"], 5);
+    assert_eq!(v["words"], serde_json::json!([]));
+    assert_eq!(v["emails"].as_array().unwrap().len(), 3);
+    let out = run(&["-n", "--json", "-g", "2", &site.url]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["groups"], serde_json::json!([]));
+}
+
+#[test]
 fn completions_and_man_page() {
     for shell in ["bash", "zsh", "fish"] {
         let out = run(&["--completions", shell]);

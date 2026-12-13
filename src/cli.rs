@@ -45,6 +45,10 @@ pub struct Args {
     #[arg(short, long)]
     pub count: bool,
 
+    /// Don't output the wordlist (e.g. to only collect emails with -e)
+    #[arg(short = 'n', long = "no-words")]
+    pub no_words: bool,
+
     /// Lowercase all words
     #[arg(long)]
     pub lowercase: bool,
