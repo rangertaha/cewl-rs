@@ -16,7 +16,7 @@ use crate::words::WordOptions;
     after_help = "Exit status: 0 on success, 1 on errors (including when no page could be fetched), 2 on usage errors.\nCtrl-C or SIGTERM stops the crawl and writes the words found so far (exit status 130 or 143).\nOnly crawl sites you are allowed to."
 )]
 pub struct Args {
-    /// URL to start crawling from
+    /// URL to start crawling from (http:// is added if it has no scheme)
     #[arg(required_unless_present_any = ["completions", "man"], value_parser = parse_url)]
     pub url: Option<Url>,
 
@@ -188,7 +188,13 @@ pub struct Args {
 }
 
 fn parse_url(s: &str) -> Result<Url, String> {
-    let url = Url::parse(s).map_err(|e| e.to_string())?;
+    // Like CeWL, "example.test/path" means http://example.test/path.
+    let url = if s.contains("://") {
+        Url::parse(s)
+    } else {
+        Url::parse(&format!("http://{s}"))
+    };
+    let url = url.map_err(|e| e.to_string())?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err("only http and https URLs are supported".into());
     }
@@ -387,6 +393,19 @@ mod tests {
         assert!(!args.to_config().unwrap().insecure);
         let args = Args::try_parse_from(["cewl-rs", "--insecure", "http://127.0.0.1/"]).unwrap();
         assert!(args.to_config().unwrap().insecure);
+    }
+
+    #[test]
+    fn url_without_scheme_is_http() {
+        for (given, want) in [
+            ("127.0.0.1:8000", "http://127.0.0.1:8000/"),
+            ("localhost:8000/a/b.html", "http://localhost:8000/a/b.html"),
+            ("example.test", "http://example.test/"),
+            ("HTTPS://example.test/x", "https://example.test/x"),
+        ] {
+            let args = Args::try_parse_from(["cewl-rs", given]).unwrap();
+            assert_eq!(args.url.unwrap().as_str(), want, "{given}");
+        }
     }
 
     #[test]

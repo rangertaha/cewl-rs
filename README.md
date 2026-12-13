@@ -53,6 +53,8 @@ The examples below crawl the fixture site from `tests/fixtures/site`, served loc
 python3 -m http.server 8000 --bind 127.0.0.1 --directory tests/fixtures/site
 ```
 
+As with CeWL, a URL without a scheme gets `http://` (`cewl-rs 127.0.0.1:8000` works too).
+
 Crawl two links deep and show counts. Words are sorted by count, then alphabetically.
 
 ```
