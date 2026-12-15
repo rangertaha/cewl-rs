@@ -103,9 +103,13 @@ fn pdf(bytes: &[u8]) -> Vec<String> {
             if bytes.get(after).is_some_and(|&b| is_name_char(b)) {
                 continue;
             }
-            if let Some(s) = pdf_string(&bytes[after..]) {
+            let (s, used) = pdf_string_at(&bytes[after..]);
+            if let Some(s) = s {
                 names.push(clean(&s));
             }
+            // Go on after the string, so no byte is read twice, however
+            // many /Author keys there are.
+            from = after + used;
         }
     }
     xmp(&String::from_utf8_lossy(bytes), &mut names);
@@ -253,23 +257,38 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// A PDF literal `(...)` or hex `<...>` string right after a key.
 fn pdf_string(bytes: &[u8]) -> Option<String> {
-    let start = bytes.iter().position(|b| !b.is_ascii_whitespace())?;
-    let raw = match bytes[start] {
-        b'(' => literal(&bytes[start + 1..])?,
-        b'<' if bytes.get(start + 1) != Some(&b'<') => hex(&bytes[start + 1..])?,
-        _ => return None,
-    };
-    Some(decode_pdf_text(&raw))
+    pdf_string_at(bytes).0
 }
 
+/// Like [`pdf_string`], and how many bytes were read, also when there was
+/// no string (0 if there is none to read).
+fn pdf_string_at(bytes: &[u8]) -> (Option<String>, usize) {
+    let Some(start) = bytes.iter().position(|b| !b.is_ascii_whitespace()) else {
+        return (None, 0);
+    };
+    let (raw, used) = match bytes[start] {
+        b'(' => literal_at(&bytes[start + 1..]),
+        b'<' if bytes.get(start + 1) != Some(&b'<') => hex_at(&bytes[start + 1..]),
+        _ => return (None, 0),
+    };
+    (raw.map(|r| decode_pdf_text(&r)), start + 1 + used)
+}
+
+#[cfg(test)]
 fn literal(bytes: &[u8]) -> Option<Vec<u8>> {
+    literal_at(bytes).0
+}
+
+/// A literal string up to its closing parenthesis, and how many bytes were
+/// read.
+fn literal_at(bytes: &[u8]) -> (Option<Vec<u8>>, usize) {
     let mut out = Vec::new();
     let mut depth = 0usize;
     let mut i = 0;
     while i < bytes.len() {
         // a name this long is cut by clean(), so stop reading
         if out.len() >= MAX_NAME * 2 {
-            return Some(out);
+            return (Some(out), i);
         }
         let b = bytes[i];
         i += 1;
@@ -310,7 +329,7 @@ fn literal(bytes: &[u8]) -> Option<Vec<u8>> {
                 depth += 1;
                 out.push(b);
             }
-            b')' if depth == 0 => return Some(out),
+            b')' if depth == 0 => return (Some(out), i),
             b')' => {
                 depth -= 1;
                 out.push(b);
@@ -318,24 +337,34 @@ fn literal(bytes: &[u8]) -> Option<Vec<u8>> {
             _ => out.push(b),
         }
     }
-    None
+    (None, i)
 }
 
+#[cfg(test)]
 fn hex(bytes: &[u8]) -> Option<Vec<u8>> {
+    hex_at(bytes).0
+}
+
+/// A hex string up to its `>`, and how many bytes were read.
+fn hex_at(bytes: &[u8]) -> (Option<Vec<u8>>, usize) {
     let mut digits = Vec::new();
-    for &b in bytes.iter().take(MAX_NAME * 4) {
+    for (i, &b) in bytes.iter().take(MAX_NAME * 4).enumerate() {
         match b {
             b'>' => {
                 if digits.len() % 2 == 1 {
                     digits.push(0);
                 }
-                return Some(digits.chunks(2).map(|p| p[0] << 4 | p[1]).collect());
+                let raw = digits.chunks(2).map(|p| p[0] << 4 | p[1]).collect();
+                return (Some(raw), i + 1);
             }
             b if b.is_ascii_whitespace() => {}
-            b => digits.push((b as char).to_digit(16)? as u8),
+            b => match (b as char).to_digit(16) {
+                Some(d) => digits.push(d as u8),
+                None => return (None, i),
+            },
         }
     }
-    None
+    (None, bytes.len().min(MAX_NAME * 4))
 }
 
 /// UTF-16BE with a byte order mark, UTF-8 with one, else PDFDocEncoding,
@@ -362,12 +391,15 @@ fn flate_streams(bytes: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
         loop {
             let i = find(&bytes[from..], b"stream")?;
             let kw = from + i;
+            // A stream's dictionary comes after the keyword before it, so
+            // looking back no further than that reads each byte once.
+            let floor = from;
             from = kw + 6;
             // "endstream" also ends in "stream"
             if kw >= 3 && &bytes[kw - 3..kw] == b"end" {
                 continue;
             }
-            let dict = &bytes[kw.saturating_sub(1024)..kw];
+            let dict = &bytes[kw.saturating_sub(1024).max(floor)..kw];
             let dict = match rfind(dict, b"obj") {
                 Some(o) => &dict[o..],
                 None => dict,
@@ -661,6 +693,40 @@ mod tests {
         assert_eq!(hex(b"4A6F 65>").unwrap(), b"Joe");
         assert_eq!(hex(b"4A6>").unwrap(), b"J`");
         assert_eq!(hex(b"zz>"), None);
+    }
+
+    #[test]
+    fn crafted_pdfs_are_read_in_linear_time() {
+        // Each of these used to be read again from every key or keyword,
+        // which took many seconds for a few MB.
+        let mb = 4 * 1024 * 1024;
+        let shapes: [&[u8]; 4] = [
+            b"/Author(",
+            b"/Author(\\\n\\\n\\\n",
+            b"stream",
+            b"/Author<0 0 0 ",
+        ];
+        for shape in shapes {
+            let mut pdf = b"%PDF-1.4\n".to_vec();
+            while pdf.len() < mb {
+                pdf.extend_from_slice(shape);
+            }
+            let start = std::time::Instant::now();
+            extract(&pdf);
+            let took = start.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(3),
+                "{:?}: {took:?}",
+                String::from_utf8_lossy(shape)
+            );
+        }
+        // the strings are still found, and one after a cut-off one too
+        let mut pdf = b"%PDF-1.4\n/Author (A\\(1\\) B) /Author <4A6F65> /Author (".to_vec();
+        pdf.extend_from_slice(&[b'x'; 3000]);
+        pdf.extend_from_slice(b") /Author (Last)");
+        let names = extract(&pdf);
+        assert_eq!(names[..2], ["A(1) B", "Joe"]);
+        assert_eq!(names.last().unwrap(), "Last");
     }
 
     #[test]
