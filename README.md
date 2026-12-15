@@ -124,6 +124,18 @@ $ cewl-rs -d 0 --json -e http://127.0.0.1:8000/
 }
 ```
 
+`-g N` also lists groups of N words that appear next to each other on a page, after the words, sorted the same way. Words shorter than `-m` still count towards a group. With `--json` they are in a `groups` list.
+
+```
+$ cewl-rs -d 0 -g 2 -c http://127.0.0.1:8000/
+...
+Coffee Roasters, 2
+Harbor Coffee, 2
+About Blog, 1
+Blog Contact, 1
+...
+```
+
 Other options:
 
 ```
@@ -132,6 +144,7 @@ Other options:
 -m, --min-length       minimum word length (default 3)
 -x, --max-length       maximum word length
     --with-numbers     keep words that contain digits
+-g, --groups           also list groups of N words next to each other
     --attrs            also read alt/title attributes and meta description/keywords
 -u, --user-agent       default "cewl-rs/0.1.0 (+https://github.com/rangertaha/cewl-rs)"
 -H, --header           extra header, e.g. -H "Cookie: a=b", can be repeated
@@ -189,6 +202,5 @@ MIT, see [LICENSE](LICENSE). cewl-rs is a separate implementation and shares no 
 ## TODO
 
 * Metadata from linked documents (PDF, Office files), like cewl's `-a`
-* Word groups (cewl's `-g`)
 * Basic and digest auth options
 * Path include and exclude filters

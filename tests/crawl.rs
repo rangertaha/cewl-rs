@@ -354,6 +354,69 @@ async fn cli_writes_counts_and_emails() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[tokio::test]
+async fn word_groups() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 0;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(r.groups.is_empty());
+
+    cfg.groups = 2;
+    let r = crawl(&cfg).await.unwrap();
+    assert_eq!(r.groups["crawler testing"], 2);
+    assert_eq!(r.groups["testing crawler"], 2);
+    // short words count towards groups even though -m drops them as words
+    assert!(r.groups.contains_key("Welcome to") && !has(&r, "to"));
+    assert!(r.groups.keys().all(|g| g.split(' ').count() == 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_word_groups() {
+    let f = start_server().await;
+    let url = format!("http://127.0.0.1:{}/", f.port);
+    let out = tokio::task::spawn_blocking(move || {
+        run_cli(vec![
+            url.clone(),
+            "-d".into(),
+            "0".into(),
+            "-c".into(),
+            "-g".into(),
+            "2".into(),
+        ])
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    // "word, count" lines: the words first, then the groups (which have a space)
+    let entries: Vec<&str> = text
+        .lines()
+        .map(|l| l.rsplit_once(", ").unwrap().0)
+        .collect();
+    assert_eq!(text.lines().next(), Some("crawler, 3"));
+    let first_group = entries.iter().position(|e| e.contains(' ')).unwrap();
+    assert!(entries[first_group..].iter().all(|e| e.contains(' ')));
+    assert_eq!(text.lines().nth(first_group), Some("crawler testing, 2"));
+
+    let url = format!("http://127.0.0.1:{}/", f.port);
+    let out = tokio::task::spawn_blocking(move || {
+        run_cli(vec![
+            url,
+            "-d".into(),
+            "0".into(),
+            "--json".into(),
+            "--groups".into(),
+            "3".into(),
+        ])
+    })
+    .await
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["groups"][0]["group"], "crawler testing crawler");
+    assert_eq!(v["groups"][0]["count"], 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_json() {
     let f = start_server().await;

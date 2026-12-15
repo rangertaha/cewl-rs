@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Word groups with `-g`/`--groups N`, like CeWL: groups of N words next to each other, listed after the words and in `--json`
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

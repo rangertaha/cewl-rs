@@ -26,6 +26,8 @@ pub struct Config {
     pub robots: bool,
     pub attrs: bool,
     pub words: WordOptions,
+    /// Also count groups of this many words next to each other (0 = off).
+    pub groups: usize,
     pub user_agent: String,
     pub headers: Vec<String>,
     pub proxy: Option<String>,
@@ -49,6 +51,7 @@ impl Config {
             robots: true,
             attrs: false,
             words: WordOptions::default(),
+            groups: 0,
             user_agent: default_user_agent(),
             headers: Vec::new(),
             proxy: None,
@@ -70,6 +73,8 @@ pub fn default_user_agent() -> String {
 #[derive(Debug, Default)]
 pub struct CrawlResult {
     pub words: HashMap<String, usize>,
+    /// Word groups and their counts, with [`Config::groups`].
+    pub groups: HashMap<String, usize>,
     pub emails: BTreeSet<String>,
     pub pages: Vec<Url>,
     /// The crawl was stopped early by [`crawl_until`]'s `stop` future.
@@ -90,6 +95,7 @@ struct PageData {
     truncated: bool,
     body_hash: u64,
     words: Vec<String>,
+    groups: Vec<String>,
     emails: Vec<String>,
     links: Vec<Url>,
 }
@@ -340,6 +346,7 @@ async fn fetch_page(
     url: Url,
     attrs: bool,
     opts: WordOptions,
+    groups: usize,
 ) -> Result<Outcome> {
     throttle.wait().await;
     let resp = http.get(&url).send().await?;
@@ -374,10 +381,12 @@ async fn fetch_page(
         .iter()
         .flat_map(|t| words::tokenize(t, &opts))
         .collect();
+    let groups = words::groups(&page.text, groups, &opts);
     Ok(Outcome::Page(PageData {
         truncated,
         body_hash,
         words,
+        groups,
         emails: page.emails,
         links: page.links,
     }))
@@ -454,6 +463,7 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 url.clone(),
                 cfg.attrs,
                 cfg.words.clone(),
+                cfg.groups,
             );
             inflight.spawn(async move { (url, depth, hops, task.await) });
         }
@@ -516,6 +526,9 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
 
         for w in page.words {
             *result.words.entry(w).or_default() += 1;
+        }
+        for g in page.groups {
+            *result.groups.entry(g).or_default() += 1;
         }
         result.emails.extend(page.emails);
         result.pages.push(url);
