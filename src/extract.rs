@@ -1,4 +1,4 @@
-use encoding_rs::{Encoding, UTF_8};
+use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use scraper::{ElementRef, Html, Node};
 use url::Url;
 
@@ -26,14 +26,24 @@ pub struct Page {
 
 /// Decodes an HTML body. The encoding comes from a byte order mark, the
 /// charset in the Content-Type header or a `<meta>` tag near the start of the
-/// page, in that order, and is UTF-8 otherwise.
+/// page, in that order. Without any, it's UTF-8 if the bytes are, else
+/// windows-1252, as browsers fall back to.
 pub fn decode_html(body: &[u8], content_type: &str) -> String {
     let encoding = Encoding::for_bom(body)
         .map(|(e, _)| e)
         .or_else(|| charset_param(content_type))
         .or_else(|| meta_charset(body))
-        .unwrap_or(UTF_8);
+        .unwrap_or_else(|| if is_utf8(body) { UTF_8 } else { WINDOWS_1252 });
     encoding.decode(body).0.into_owned()
+}
+
+/// Whether the bytes are UTF-8, allowing a character cut off at the end (a
+/// page is only read up to a limit).
+fn is_utf8(body: &[u8]) -> bool {
+    match std::str::from_utf8(body) {
+        Ok(_) => true,
+        Err(e) => e.error_len().is_none(),
+    }
 }
 
 fn charset_param(content_type: &str) -> Option<&'static Encoding> {
@@ -297,19 +307,34 @@ mod tests {
     }
 
     #[test]
+    fn undeclared_charset_falls_back_to_windows_1252() {
+        let latin1 = b"<p>Gar\xe7on na\xefve \x93q\x94</p>";
+        assert!(decode_html(latin1, "text/html").contains("Garçon naïve \u{201c}q\u{201d}"));
+        // UTF-8 stays UTF-8, also when cut off in the middle of a character
+        assert!(decode_html("<p>garçon</p>".as_bytes(), "text/html").contains("garçon"));
+        let cut = "<p>garçon é".as_bytes();
+        let text = decode_html(&cut[..cut.len() - 1], "");
+        assert!(text.starts_with("<p>garçon "), "{text}");
+        // a declared charset still wins
+        assert!(decode_html(latin1, "text/html; charset=utf-8").contains('\u{fffd}'));
+    }
+
+    #[test]
     fn meta_charset_edge_cases() {
-        // a <meta> without a charset is skipped, the next one is used
-        let body = b"<meta name=viewport content=x><meta charset=latin1><p>gar\xe7on</p>";
-        assert!(decode_html(body, "text/html").contains("gar\u{e7}on"));
+        // KOI8-R, so a charset that's read can be told apart from the
+        // windows-1252 fallback: \xe7 is \u{413} in it, not \u{e7}.
+        // A <meta> without a charset is skipped, the next one is used
+        let body = b"<meta name=viewport content=x><meta charset=koi8-r><p>\xe7</p>";
+        assert!(decode_html(body, "text/html").contains("<p>\u{413}</p>"));
         // an unknown label in the header falls back to the meta tag
-        assert!(decode_html(body, "text/html; charset=nonsense").contains("gar\u{e7}on"));
+        assert!(decode_html(body, "text/html; charset=nonsense").contains("<p>\u{413}</p>"));
         // http-equiv with a quoted charset and no closing '>'
-        let body = b"<meta http-equiv=content-type content='text/html; charset=\"windows-1252\"' \x93q\x94";
-        assert!(decode_html(body, "").contains("\u{201c}q\u{201d}"));
+        let body = b"<meta http-equiv=content-type content='text/html; charset=\"koi8-r\"' \xe7";
+        assert!(decode_html(body, "").ends_with('\u{413}'));
         // charset without '=' or past the first 1024 bytes is ignored
-        assert!(decode_html(b"<meta charset latin1>\xe7", "").contains('\u{fffd}'));
-        let late = [&b" ".repeat(1024)[..], b"<meta charset=latin1>\xe7"].concat();
-        assert!(decode_html(&late, "").contains('\u{fffd}'));
+        assert!(decode_html(b"<meta charset koi8-r>\xe7.", "").ends_with("\u{e7}."));
+        let late = [&b" ".repeat(1024)[..], b"<meta charset=koi8-r>\xe7."].concat();
+        assert!(decode_html(&late, "").ends_with("\u{e7}."));
     }
 
     #[test]
