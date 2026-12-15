@@ -4,6 +4,8 @@
 
 A Rust rewrite of cewl. Crawls a website and builds a wordlist from its text.
 
+![cewl-rs crawling the fixture site: word counts, the crawl log, emails and filters](docs/images/demo.gif)
+
 Only crawl sites you own or have permission to test.
 
 * Breadth first crawl with depth and page limits, same site (scheme, host and port) by default
@@ -235,14 +237,48 @@ On the fixture site with `-d 2`:
 * Both split words at anything that isn't a letter or digit, so Chinese or Japanese text between spaces and punctuation is one word. cewl also splits at a combining mark that isn't a letter (the virama in `हिन्दी`, or an accent typed as its own character); cewl-rs keeps it in the word.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
 
-The script also builds a 300 page site and crawls it with both tools. One run on my machine:
+The script also builds a 300 page site and crawls it with both tools once. The last run:
 
 ```
-cewl: 1256 ms
-cewl-rs (-t 4): 185 ms
-cewl-rs (-t 1): 232 ms
+cewl: 4188 ms
+cewl-rs (-t 4): 1462 ms
+cewl-rs (-t 1): 1728 ms
 word counts on the generated site: identical
 ```
+
+Single runs vary a lot on a small machine; the medians below are steadier.
+
+### Metrics
+
+`scripts/benchmark.sh` (`make bench`) runs both tools 10 times on each workload, after one warm-up run, against sites served by `python3 -m http.server` on 127.0.0.1. Time is the median wall time. Memory is the peak of each run's own cgroup (`memory.peak`), the largest of the 10 runs. Measured on an x86_64 laptop with a 4-core Intel N95 and 16 GB of RAM, Linux 6.16, against the installed CeWL 6.2.1 on Ruby 3.3.8 and a release build of cewl-rs 0.1.0 (stripped, linked against glibc; the release packages hold a static musl binary).
+
+| | cewl | cewl-rs | cewl-rs / cewl |
+|---|---|---|---|
+| Output match (`scripts/compare.sh`) | 81 words | 77 words, all in cewl's list | 77 of 81 (95%); word counts on the 300 page site identical |
+| Start-up (`-h`) | 609 ms, 30.1 MB | 4.0 ms, 1.9 MB | 0.01x time, 0.06x memory |
+| Fixture site, `-d 2 -c` | 595 ms, 30.8 MB | 15.2 ms, 2.8 MB | 0.03x, 0.09x |
+| 300 pages, `-d 20 -c` | 1403 ms, 33.9 MB | 236 ms, 4.0 MB | 0.17x, 0.12x |
+| 300 pages, `-d 20 -c -g 2 -e` | 1794 ms, 33.7 MB | 272 ms, 4.8 MB | 0.15x, 0.14x |
+| 1000 pages, `-d 20 -c` | 8712 ms, 34.3 MB | 1894 ms, 4.6 MB | 0.22x, 0.13x |
+| Size on disk | 37 KiB of Ruby, plus ruby and its libraries (8.5 MiB) and gems | 9.1 MiB, plus glibc (3.4 MiB) | |
+| Options covered | 31 in 6.2.1, 37 in upstream master | all 31 of 6.2.1, 31 of 37 of master | |
+
+cewl-rs makes 4 requests at once by default and CeWL one. With `-t 1` it took 305 ms on the 300 page site and 4057 ms on the 1000 page one. The 1000 page runs vary a lot for both tools against the one Python test server (fastest runs: cewl 6683 ms, cewl-rs 653 ms). The size row counts files on disk only: CeWL also needs its gems (nokogiri, spider, mini_exiftool and others) and exiftool for `-a`, while cewl-rs is one larger binary that bundles its HTTP, TLS, HTML and document metadata code.
+
+<details>
+<summary>Options in CeWL master that cewl-rs doesn't have</summary>
+
+CeWL's master branch (6.3.1, not released yet) adds six options that 6.2.1 doesn't have. cewl-rs fails with an error that names each of them:
+
+* `--keep-js`, `--keep-css`: words from scripts and stylesheets
+* `--capture-paths`, `--capture-subdomains`, `--capture-domain`, `--capture-url-structure`: words from URLs
+
+`--keep` and `--meta-temp-dir` are accepted and do nothing, since cewl-rs reads documents in memory. `--debug` is the same as `-v`.
+</details>
+
+CeWL's repository has no test suite, so there are no upstream test cases to rerun; `tests/e2e` holds this project's own cases, run against both tools by `make compare`.
+
+Original project (per github.com/digininja/CeWL, 2026-12-15): latest release 6.2.1 (2024-07-30), last commit 2026-12-01, licensed CC BY-SA 2.0 UK or GPL-3.0+, 4 open issues, not archived. Compared build: Kali's cewl 6.2.1-1, the Debian package with 2 patches over upstream 6.2.1 (per salsa.debian.org/pkg-security-team/cewl); both only fix names and library paths in fab-cewl, so they don't change anything compared here.
 
 ## Contributing
 

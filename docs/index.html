@@ -25,6 +25,9 @@
 <p>Only crawl sites you own or have permission to test.</p>
 <p><a href="https://github.com/rangertaha/cewl-rs">Source on GitHub</a></p>
 
+<video controls muted playsinline preload="none" poster="videos/demo.jpg" src="videos/demo.mp4"></video>
+<p><a href="videos/demo.mp4">The demo video</a> crawls the fixture site on 127.0.0.1: word counts, the crawl log, emails, a length filter and word groups.</p>
+
 <h2>Install</h2>
 <p>Download the .deb, .rpm or tarball for x86_64 or aarch64 from the <a href="https://github.com/rangertaha/cewl-rs/releases">releases page</a>. All of them hold a static binary.</p>
 <pre>sudo dpkg -i cewl-rs_0.1.0-1_amd64.deb      # or _arm64.deb
@@ -78,11 +81,29 @@ make build</pre>
 <li>With <code>-a</code>, both tools found the same 10 names in the metadata of 14 sample PDF, docx, xls and pptx files.</li>
 <li>cewl counts <code>/</code>, <code>/index.html</code> and <code>/blog/../index.html</code> as three pages. cewl-rs counts pages with the same content once, so its counts are lower.</li>
 </ul>
-<p>On a 300 page site built by the script (one run):</p>
-<pre>cewl: 1256 ms
-cewl-rs (-t 4): 185 ms
-cewl-rs (-t 1): 232 ms
+<p>On a 300 page site built by the script (the last single run; single runs vary a lot):</p>
+<pre>cewl: 4188 ms
+cewl-rs (-t 4): 1462 ms
+cewl-rs (-t 1): 1728 ms
 word counts on the generated site: identical</pre>
+
+<h3>Metrics</h3>
+<p><code>scripts/benchmark.sh</code> (<code>make bench</code>) runs both tools 10 times on each workload, after one warm-up run, against sites served on 127.0.0.1. Time is the median wall time; memory is the largest cgroup <code>memory.peak</code> of the 10 runs. Measured on an x86_64 laptop with a 4-core Intel N95 and 16 GB of RAM, Linux 6.16, against the installed CeWL 6.2.1 on Ruby 3.3.8 and a release build of cewl-rs 0.1.0 (stripped, glibc; the release packages hold a static musl binary).</p>
+<table>
+<thead><tr><th></th><th>cewl</th><th>cewl-rs</th><th>cewl-rs / cewl</th></tr></thead>
+<tbody>
+<tr><td>Output match (<code>scripts/compare.sh</code>)</td><td>81 words</td><td>77 words, all in cewl's list</td><td>77 of 81 (95%); word counts on the 300 page site identical</td></tr>
+<tr><td>Start-up (<code>-h</code>)</td><td>609 ms, 30.1 MB</td><td>4.0 ms, 1.9 MB</td><td>0.01x time, 0.06x memory</td></tr>
+<tr><td>Fixture site, <code>-d 2 -c</code></td><td>595 ms, 30.8 MB</td><td>15.2 ms, 2.8 MB</td><td>0.03x, 0.09x</td></tr>
+<tr><td>300 pages, <code>-d 20 -c</code></td><td>1403 ms, 33.9 MB</td><td>236 ms, 4.0 MB</td><td>0.17x, 0.12x</td></tr>
+<tr><td>300 pages, <code>-d 20 -c -g 2 -e</code></td><td>1794 ms, 33.7 MB</td><td>272 ms, 4.8 MB</td><td>0.15x, 0.14x</td></tr>
+<tr><td>1000 pages, <code>-d 20 -c</code></td><td>8712 ms, 34.3 MB</td><td>1894 ms, 4.6 MB</td><td>0.22x, 0.13x</td></tr>
+<tr><td>Size on disk</td><td>37 KiB of Ruby, plus ruby and its libraries (8.5 MiB) and gems</td><td>9.1 MiB, plus glibc (3.4 MiB)</td><td></td></tr>
+<tr><td>Options covered</td><td>31 in 6.2.1, 37 in upstream master</td><td>all 31 of 6.2.1, 31 of 37 of master</td><td></td></tr>
+</tbody>
+</table>
+<p>cewl-rs makes 4 requests at once by default and CeWL one; with <code>-t 1</code> it took 305 ms on the 300 page site and 4057 ms on the 1000 page one. The 1000 page runs vary a lot for both tools (fastest runs: cewl 6683 ms, cewl-rs 653 ms). Not in cewl-rs: the six options CeWL's master (6.3.1, unreleased) adds, <code>--keep-js</code>, <code>--keep-css</code> and the four <code>--capture-*</code> options; each fails with an error that names it. CeWL has no test suite to rerun.</p>
+<p>Original project (per github.com/digininja/CeWL, 2026-12-15): latest release 6.2.1 (2024-07-30), last commit 2026-12-01, licensed CC BY-SA 2.0 UK or GPL-3.0+, 4 open issues, not archived. Compared build: Kali's cewl 6.2.1-1, the Debian package with 2 patches over upstream 6.2.1 (per salsa.debian.org/pkg-security-team/cewl); both only fix names and library paths in fab-cewl, so they don't change anything compared here.</p>
 
 <h2>License</h2>
 <p>MIT. cewl-rs is a separate implementation and shares no code with CeWL.</p>

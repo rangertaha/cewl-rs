@@ -2,22 +2,24 @@
 # Run `make` (or `make help`) to list targets.
 
 CARGO ?= cargo
+PYTHON ?= python3
 NAME := cewl-rs
 ASSETS := target/assets
 
 # Set TARGET (e.g. x86_64-unknown-linux-musl) to build and package a static
 # binary for that target instead of the host one.
 TARGET ?=
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
 ifeq ($(TARGET),)
-BIN := target/release/$(NAME)
+BIN := $(TARGET_DIR)/release/$(NAME)
 TARGET_FLAG :=
 else
-BIN := target/$(TARGET)/release/$(NAME)
+BIN := $(TARGET_DIR)/$(TARGET)/release/$(NAME)
 TARGET_FLAG := --target $(TARGET)
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help build install test e2e fmt fmt-check lint check coverage compare assets deb rpm clean
+.PHONY: help build install test e2e fmt fmt-check lint check coverage compare bench media assets deb rpm clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -53,6 +55,12 @@ coverage: ## Line coverage (needs cargo-llvm-cov)
 compare: build ## Compare the wordlists with CeWL, if it's installed
 	scripts/compare.sh $(BIN)
 	$(CARGO) test --locked --test e2e -- --ignored
+
+bench: build ## Compare speed and memory with the original
+	scripts/benchmark.sh $(BIN)
+
+media: build ## Record the screenshots and videos (pip install -r docs/media/requirements.txt)
+	CEWL_BIN=$(BIN) $(PYTHON) docs/media/record.py docs/media/tapes/*.tape
 
 assets: build ## Generate the man page and shell completions
 	mkdir -p $(ASSETS)
