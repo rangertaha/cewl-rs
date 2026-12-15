@@ -30,6 +30,11 @@ fn text() -> impl Strategy<Value = String> {
     prop::collection::vec(pieces, 0..40).prop_map(|v| v.concat())
 }
 
+/// Lowercased letter by letter, as --lowercase does (like CeWL).
+fn lower(s: &str) -> String {
+    s.chars().flat_map(char::to_lowercase).collect()
+}
+
 fn word_options() -> impl Strategy<Value = WordOptions> {
     (
         0usize..6,
@@ -56,7 +61,7 @@ proptest! {
 
     #[test]
     fn words_follow_the_options(s in text(), opts in word_options()) {
-        let haystack = if opts.lowercase { s.to_lowercase() } else { s.clone() };
+        let haystack = if opts.lowercase { lower(&s) } else { s.clone() };
         for w in tokenize(&s, &opts) {
             let len = w.chars().count();
             prop_assert!(len >= opts.min_len, "{w:?} shorter than {}", opts.min_len);
@@ -88,7 +93,7 @@ proptest! {
                     .replace('Ä', "Ae").replace('Ö', "Oe").replace('Ü', "Ue")
                     .replace('ß', "ss")
             })
-            .map(|w| if lowercase { w.to_lowercase() } else { w })
+            .map(|w| if lowercase { lower(&w) } else { w })
             .collect();
         let converted = WordOptions { convert_umlauts: true, ..plain };
         prop_assert_eq!(tokenize(&s, &converted), want);
@@ -101,7 +106,7 @@ proptest! {
         let plain = WordOptions { min_len: 0, max_len: None, lowercase: false, ..opts.clone() };
         let want: Vec<String> = tokenize(&s, &plain)
             .into_iter()
-            .map(|w| w.to_lowercase())
+            .map(|w| lower(&w))
             .filter(|w| {
                 let len = w.chars().count();
                 len >= opts.min_len && opts.max_len.is_none_or(|m| len <= m)
