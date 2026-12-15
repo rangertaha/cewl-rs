@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page is only fetched once the pages less deep are done, so a slow page can no longer make a link look deeper than it is or have its links skipped as a copy of a deeper page
 - `-a` reads each byte of a PDF once when looking for author strings and streams, so a crafted PDF no longer takes tens of seconds
 - With `-v`, the emails and metadata names on stdout get their header line, so they don't run into the progress lines
+- A page that doesn't give its charset and isn't UTF-8 is read as windows-1252, as browsers do, so its accented words are kept
 
 ## [0.1.0] - 2026-12-12
 
