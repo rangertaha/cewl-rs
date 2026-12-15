@@ -2057,6 +2057,38 @@ async fn no_words_with_meta() {
     assert!(!out.contains("Email addresses found"), "{out}");
 }
 
+#[tokio::test]
+async fn meta_header_after_emails_with_write() {
+    let (port, _) = start_doc_server().await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let dir = std::env::temp_dir().join(format!("cewl-rs-meta-w-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("words.txt");
+    let args = vec![
+        "-e".to_string(),
+        "-a".into(),
+        "-d".into(),
+        "1".into(),
+        "-w".into(),
+        file.to_str().unwrap().into(),
+        url,
+    ];
+    let out = tokio::task::spawn_blocking(move || command().args(args).output().unwrap())
+        .await
+        .unwrap();
+    assert!(out.status.success());
+    let out = String::from_utf8(out.stdout).unwrap();
+    // the words are in the file, so the emails need no header, but the
+    // names that follow them do
+    assert!(!out.contains("Email addresses found"), "{out}");
+    let names = "Dora Docx\nLee Lastsaved\nOlga Ole\nPaula Pdf\nTyped Author\nWriter 7\n";
+    assert!(
+        out.ends_with(&format!("\nMeta data found:\n{names}")),
+        "{out}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_exclude_and_allowed() {
     let f = start_server().await;
