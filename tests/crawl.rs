@@ -2088,3 +2088,43 @@ async fn cli_exclude_and_allowed() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--allowed"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_basic_auth_stays_on_the_start_host() {
+    let (other_port, other_log) = start_header_logger("127.0.0.2", None).await;
+    let other = format!("http://127.0.0.2:{other_port}");
+    let (port, start_log) = start_header_logger("127.0.0.1", Some(other)).await;
+    let args = vec![
+        "-o".into(),
+        "--auth_type".into(),
+        "basic".into(),
+        "--auth_user".into(),
+        "alice".into(),
+        "--auth_pass".into(),
+        "s3cret".into(),
+        format!("http://127.0.0.1:{port}/page"),
+    ];
+    let out = tokio::task::spawn_blocking(move || run_cli(args))
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("startword") && stdout.contains("otherword"));
+    let start_log = start_log.lock().unwrap();
+    assert!(
+        start_log
+            .iter()
+            .all(|l| l.contains("authorization=Basic YWxpY2U6czNjcmV0")),
+        "{start_log:?}"
+    );
+    let other_log = other_log.lock().unwrap();
+    assert!(!other_log.is_empty());
+    assert!(
+        other_log.iter().all(|l| !l.contains("authorization")),
+        "{other_log:?}"
+    );
+}
