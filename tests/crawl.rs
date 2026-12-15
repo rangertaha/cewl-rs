@@ -2073,6 +2073,36 @@ async fn no_words_with_meta() {
 }
 
 #[tokio::test]
+async fn lists_get_their_header_after_verbose_progress() {
+    let (port, _) = start_doc_server().await;
+    let url = format!("http://127.0.0.1:{port}/");
+    let run = |args: Vec<&str>| {
+        let mut args: Vec<String> = args.into_iter().map(String::from).collect();
+        args.push(url.clone());
+        async move {
+            let out = tokio::task::spawn_blocking(move || command().args(args).output().unwrap())
+                .await
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        }
+    };
+    let names = "Dora Docx\nLee Lastsaved\nOlga Ole\nPaula Pdf\nTyped Author\nWriter 7\n";
+    // the progress comes first, so the names need their header, as in CeWL
+    let out = run(vec!["-v", "-n", "-a", "-d", "1"]).await;
+    assert!(out.starts_with("fetching "), "{out}");
+    assert!(
+        out.ends_with(&format!("\nMeta data found:\n{names}")),
+        "{out}"
+    );
+    let out = run(vec!["-v", "-n", "-e", "-d", "1"]).await;
+    assert!(out.ends_with("\n\nEmail addresses found:\n"), "{out}");
+    // with --json the progress is on stderr
+    let out = run(vec!["-v", "-n", "-a", "--json"]).await;
+    assert!(out.starts_with('{'), "{out}");
+}
+
+#[tokio::test]
 async fn meta_header_after_emails_with_write() {
     let (port, _) = start_doc_server().await;
     let url = format!("http://127.0.0.1:{port}/");
