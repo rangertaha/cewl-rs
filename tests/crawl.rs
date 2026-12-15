@@ -361,7 +361,7 @@ async fn cli_writes_counts_and_emails() {
         "-e".into(),
         "--email-file".into(),
         emails_file.to_string_lossy().into_owned(),
-        "-o".into(),
+        "-w".into(),
         words_file.to_string_lossy().into_owned(),
     ];
     let out = tokio::task::spawn_blocking(move || command().args(args).output().unwrap())
@@ -1467,7 +1467,7 @@ async fn cli_sigterm_still_writes_the_output_file() {
         url,
         "--ignore-robots".into(),
         "-c".into(),
-        "-o".into(),
+        "-w".into(),
         words.display().to_string(),
         "--email-file".into(),
         emails.display().to_string(),
@@ -1496,7 +1496,7 @@ async fn cli_interrupt_before_any_page_leaves_files_alone() {
     let args = vec![
         url,
         "--ignore-robots".into(),
-        "-o".into(),
+        "-w".into(),
         words.display().to_string(),
     ];
     let out = tokio::task::spawn_blocking(move || interrupt_cli(args, "/ ", "-INT"))
@@ -1581,8 +1581,8 @@ async fn cli_unwritable_output_fails_before_crawling() {
         .to_string();
     let good = dir.join("words.txt").display().to_string();
     for flags in [
-        vec!["-o", missing.as_str()],
-        vec!["-o", good.as_str(), "--email-file", missing.as_str()],
+        vec!["-w", missing.as_str()],
+        vec!["-w", good.as_str(), "--email-file", missing.as_str()],
     ] {
         let mut args = vec![url.clone()];
         args.extend(flags.iter().map(|s| s.to_string()));
@@ -1615,7 +1615,7 @@ async fn cli_failed_crawl_leaves_output_files_as_they_were() {
     std::fs::write(&emails, "old@example.test\n").unwrap();
     let args = vec![
         format!("http://127.0.0.1:{port}/"),
-        "-o".into(),
+        "-w".into(),
         words.display().to_string(),
         "--email-file".into(),
         emails.display().to_string(),
@@ -1644,7 +1644,7 @@ async fn cli_output_replaces_a_longer_file() {
         format!("http://127.0.0.1:{}/about", f.port),
         "-d".into(),
         "0".into(),
-        "-o".into(),
+        "-w".into(),
         words.display().to_string(),
     ];
     let out = tokio::task::spawn_blocking(move || run_cli(args))
@@ -1718,7 +1718,7 @@ async fn cli_output_to_dev_stdout_works_with_a_pipe() {
         format!("http://127.0.0.1:{}/about", f.port),
         "-d".into(),
         "0".into(),
-        "-o".into(),
+        "-w".into(),
         "/dev/stdout".into(),
     ];
     // output() reads stdout through a pipe, which can't be truncated

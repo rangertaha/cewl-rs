@@ -53,6 +53,8 @@ The examples below crawl the fixture site from `tests/fixtures/site`, served loc
 python3 -m http.server 8000 --bind 127.0.0.1 --directory tests/fixtures/site
 ```
 
+As with CeWL, a URL without a scheme gets `http://` (`cewl-rs 127.0.0.1:8000` works too).
+
 Crawl two links deep and show counts. Words are sorted by count, then alphabetically.
 
 ```
@@ -84,13 +86,13 @@ careers
 Write the wordlist to a file and print the email addresses found:
 
 ```
-$ cewl-rs -e -o words.txt http://127.0.0.1:8000/
+$ cewl-rs -e -w words.txt http://127.0.0.1:8000/
 hello@harbor-coffee.test
 jobs@harbor-coffee.test
 wholesale@harbor-coffee.test
 ```
 
-Without `-o`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
+Without `-w`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
 
 `-a` also reads the linked PDF and Office files and lists the names in their metadata, like CeWL's `-a`. These are often the usernames of the people who wrote them:
 
@@ -118,7 +120,7 @@ The names are read from the same fields CeWL gets from exiftool:
 * Word, Excel and PowerPoint 2007 and later (docx, xlsx, pptx and the other x and m types): creator and last modified by
 * Word, Excel and PowerPoint 97-2003 (doc, xls, ppt): author and last saved by
 
-A link is read as a document when its extension is one of those CeWL reads (pdf, doc, docx, xls, ppt and the like) or its content type says PDF or Office. Up to 20 MB of each is read, in memory, so CeWL's `--meta-temp-dir` is accepted and ignored. Documents follow the same robots.txt, offsite, `--exclude` and `--allowed` rules as pages, but their text isn't added to the words. The names come after the emails, under a `Meta data found:` line, or go to `--meta-file` (also `--meta_file`, which implies `-a`). With `--json` they are in a `metadata` list.
+A link is read as a document when its extension is one of those CeWL reads (pdf, doc, docx, xls, ppt and the like) or its content type says PDF or Office. Up to 20 MB of each is read, in memory, so CeWL's `--meta-temp-dir` and `-k`/`--keep` are accepted and ignored. Documents follow the same robots.txt, offsite, `--exclude` and `--allowed` rules as pages, but their text isn't added to the words. The names come after the emails, under a `Meta data found:` line, or go to `--meta-file` (also `--meta_file`, which implies `-a`). With `--json` they are in a `metadata` list.
 
 `-v` prints what it fetches and skips to stderr:
 
@@ -168,7 +170,7 @@ Other options:
 
 ```
 -d, --depth            links to follow from the start page (default 2)
-    --offsite          follow links to other hosts
+-o, --offsite          follow links to other hosts
 -m, --min-length       minimum word length (default 3)
 -x, --max-length       maximum word length
     --with-numbers     keep words that contain digits
@@ -182,7 +184,7 @@ Other options:
                        Proxy-Authorization only to --proxy)
     --auth-type        basic or digest, with --auth-user and --auth-pass
     --proxy            HTTP or HTTPS proxy URL
--k, --insecure         don't verify TLS certificates
+    --insecure         don't verify TLS certificates
 -t, --concurrency      requests at once (default 4)
     --delay            milliseconds between requests
     --timeout          request timeout in seconds (default 10)
@@ -223,7 +225,6 @@ On the fixture site with `-d 2`:
 * With `-a`, both tools found the same 10 names in 14 sample documents from a Kali install (8 PDF, 2 docx, 2 xls, 1 pptx, and a .doc that is really a text file), served on 127.0.0.1. cewl keeps spaces around a name (` XeTeX output ...`); cewl-rs trims them.
 * cewl checks `--allowed` and `--exclude` against the start URL too, so `cewl --allowed '^/blog/' http://site/` fetches nothing. cewl-rs always fetches the start URL and applies them to the links and redirects it follows.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
-* In cewl `-o` means offsite; in cewl-rs it is the output file (`--offsite` is the long flag).
 
 The script also builds a 300 page site and crawls it with both tools. One run on my machine:
 

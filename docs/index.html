@@ -42,10 +42,10 @@ make build</pre>
 <p>Crawl two links deep and show counts:</p>
 <img src="images/crawl.png" alt="cewl-rs -d 2 -c http://127.0.0.1:8000/">
 <p>Write the words to a file and print the email addresses:</p>
-<img src="images/emails.png" alt="cewl-rs -e -o words.txt http://127.0.0.1:8000/">
+<img src="images/emails.png" alt="cewl-rs -e -w words.txt http://127.0.0.1:8000/">
 <p>Common options:</p>
 <pre>-d, --depth          links to follow from the start page (default 2)
-    --offsite        follow links to other hosts
+-o, --offsite        follow links to other hosts
 -m, --min-length     minimum word length (default 3)
 -x, --max-length     maximum word length
 -c, --count          show counts
@@ -55,7 +55,7 @@ make build</pre>
     --attrs          also read alt/title attributes and meta description/keywords
 -e, --email          extract email addresses
 -a, --meta           list author names from linked PDF and Office files
--o, --output         write the wordlist to a file
+-w, --write          write the wordlist to a file
     --json           JSON output
     --ignore-robots  don't fetch or follow robots.txt
 -t, --concurrency    requests at once (default 4)
@@ -77,7 +77,6 @@ make build</pre>
 <li>cewl doesn't fetch robots.txt and reads alt, title and meta text by default. cewl-rs does neither unless asked, so its default list has 65 words.</li>
 <li>With <code>-a</code>, both tools found the same 10 names in the metadata of 14 sample PDF, docx, xls and pptx files.</li>
 <li>cewl counts <code>/</code>, <code>/index.html</code> and <code>/blog/../index.html</code> as three pages. cewl-rs counts pages with the same content once, so its counts are lower.</li>
-<li>In cewl <code>-o</code> means offsite; in cewl-rs it is the output file.</li>
 </ul>
 <p>On a 300 page site built by the script (one run):</p>
 <pre>cewl: 1256 ms

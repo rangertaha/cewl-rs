@@ -16,7 +16,7 @@ use crate::words::WordOptions;
     after_help = "Exit status: 0 on success, 1 on errors (including when no page could be fetched), 2 on usage errors.\nCtrl-C or SIGTERM stops the crawl and writes the words found so far (exit status 130 or 143).\nOnly crawl sites you are allowed to."
 )]
 pub struct Args {
-    /// URL to start crawling from
+    /// URL to start crawling from (http:// is added if it has no scheme)
     #[arg(required_unless_present_any = ["completions", "man"], value_parser = parse_url)]
     pub url: Option<Url>,
 
@@ -25,15 +25,20 @@ pub struct Args {
     pub depth: usize,
 
     /// Follow links to other hosts
-    #[arg(long)]
+    #[arg(short = 'o', long)]
     pub offsite: bool,
 
     /// Minimum word length
-    #[arg(short = 'm', long = "min-length", default_value_t = 3)]
+    #[arg(
+        short = 'm',
+        long = "min-length",
+        visible_alias = "min_word_length",
+        default_value_t = 3
+    )]
     pub min_length: usize,
 
     /// Maximum word length
-    #[arg(short = 'x', long = "max-length")]
+    #[arg(short = 'x', long = "max-length", visible_alias = "max_word_length")]
     pub max_length: Option<usize>,
 
     /// Show the count for each word
@@ -61,7 +66,7 @@ pub struct Args {
     pub email: bool,
 
     /// Write email addresses to this file instead of stdout (implies -e)
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, visible_alias = "email_file", value_name = "FILE")]
     pub email_file: Option<PathBuf>,
 
     /// Read author names from the metadata of linked PDF and Office documents
@@ -77,7 +82,12 @@ pub struct Args {
     pub meta_temp_dir: Option<PathBuf>,
 
     /// Write the wordlist to this file
-    #[arg(short, long, value_name = "FILE")]
+    #[arg(
+        short = 'w',
+        long = "write",
+        visible_alias = "output",
+        value_name = "FILE"
+    )]
     pub output: Option<PathBuf>,
 
     /// Write words, counts and emails as JSON
@@ -85,7 +95,7 @@ pub struct Args {
     pub json: bool,
 
     /// User agent to send
-    #[arg(short = 'u', long, default_value_t = default_user_agent(), value_parser = check_user_agent)]
+    #[arg(short = 'u', long, visible_alias = "ua", default_value_t = default_user_agent(), value_parser = check_user_agent)]
     pub user_agent: String,
 
     /// Extra request header, e.g. "Cookie: a=b" (can be repeated).
@@ -128,8 +138,13 @@ pub struct Args {
     pub proxy: Option<String>,
 
     /// Don't verify TLS certificates
-    #[arg(short = 'k', long)]
+    #[arg(long)]
     pub insecure: bool,
+
+    /// Accepted for CeWL's -k/--keep and ignored (CeWL keeps the documents
+    /// it downloads for -a; cewl-rs reads them in memory)
+    #[arg(short = 'k', long)]
+    pub keep: bool,
 
     /// Number of requests to run at once
     #[arg(short = 't', long, default_value_t = 4, value_parser = at_least_one::<usize>)]
@@ -160,7 +175,7 @@ pub struct Args {
     pub ignore_robots: bool,
 
     /// Print progress to stderr
-    #[arg(short, long)]
+    #[arg(short, long, visible_alias = "debug")]
     pub verbose: bool,
 
     /// Print shell completions for SHELL and exit
@@ -173,7 +188,13 @@ pub struct Args {
 }
 
 fn parse_url(s: &str) -> Result<Url, String> {
-    let url = Url::parse(s).map_err(|e| e.to_string())?;
+    // Like CeWL, "example.test/path" means http://example.test/path.
+    let url = if s.contains("://") {
+        Url::parse(s)
+    } else {
+        Url::parse(&format!("http://{s}"))
+    };
+    let url = url.map_err(|e| e.to_string())?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err("only http and https URLs are supported".into());
     }
@@ -293,7 +314,7 @@ mod tests {
             "X-A: 1",
             "-H",
             "X-B: 2",
-            "-k",
+            "--insecure",
             "--ignore-robots",
             "--max-pages",
             "3",
@@ -309,6 +330,82 @@ mod tests {
         assert_eq!(cfg.headers, ["X-A: 1", "X-B: 2"]);
         assert_eq!(cfg.max_pages, Some(3));
         assert_eq!(cfg.delay, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn cewl_option_spellings() {
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "-o",
+            "-w",
+            "words.txt",
+            "--ua",
+            "supercow",
+            "--min_word_length",
+            "4",
+            "--max_word_length",
+            "8",
+            "--email_file",
+            "emails.txt",
+            "--debug",
+            "http://127.0.0.1/",
+        ])
+        .unwrap();
+        assert!(args.offsite && args.verbose);
+        assert_eq!(args.output, Some(PathBuf::from("words.txt")));
+        assert_eq!(args.email_file, Some(PathBuf::from("emails.txt")));
+        let cfg = args.to_config().unwrap();
+        assert!(cfg.offsite && cfg.verbose);
+        assert_eq!(cfg.user_agent, "supercow");
+        assert_eq!((cfg.words.min_len, cfg.words.max_len), (4, Some(8)));
+
+        // the long names of the other spellings
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "--offsite",
+            "--write",
+            "a.txt",
+            "-u",
+            "x",
+            "http://127.0.0.1/",
+        ])
+        .unwrap();
+        assert!(args.offsite);
+        assert_eq!(args.output, Some(PathBuf::from("a.txt")));
+        let args = Args::try_parse_from(["cewl-rs", "--output", "b.txt", "http://127.0.0.1/"]);
+        assert_eq!(args.unwrap().output, Some(PathBuf::from("b.txt")));
+    }
+
+    #[test]
+    fn short_o_is_offsite_and_takes_no_value() {
+        // as in CeWL: "-o URL" is offsite plus the URL, not an output file
+        let args = Args::try_parse_from(["cewl-rs", "-o", "http://127.0.0.1/"]).unwrap();
+        assert!(args.offsite && args.output.is_none());
+        assert_eq!(args.url.unwrap().as_str(), "http://127.0.0.1/");
+    }
+
+    #[test]
+    fn short_k_is_cewl_keep_not_insecure() {
+        // CeWL's -k keeps downloaded documents; it must not turn off TLS checks
+        let args = Args::try_parse_from(["cewl-rs", "-k", "http://127.0.0.1/"]).unwrap();
+        assert!(!args.to_config().unwrap().insecure);
+        let args = Args::try_parse_from(["cewl-rs", "--keep", "http://127.0.0.1/"]).unwrap();
+        assert!(!args.to_config().unwrap().insecure);
+        let args = Args::try_parse_from(["cewl-rs", "--insecure", "http://127.0.0.1/"]).unwrap();
+        assert!(args.to_config().unwrap().insecure);
+    }
+
+    #[test]
+    fn url_without_scheme_is_http() {
+        for (given, want) in [
+            ("127.0.0.1:8000", "http://127.0.0.1:8000/"),
+            ("localhost:8000/a/b.html", "http://localhost:8000/a/b.html"),
+            ("example.test", "http://example.test/"),
+            ("HTTPS://example.test/x", "https://example.test/x"),
+        ] {
+            let args = Args::try_parse_from(["cewl-rs", given]).unwrap();
+            assert_eq!(args.url.unwrap().as_str(), want, "{given}");
+        }
     }
 
     #[test]
