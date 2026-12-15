@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `-v` progress goes to stdout before the words, like CeWL's (to stderr with `--json`), and names the offsite links it skips
 - `-k` is CeWL's `--keep`, accepted and ignored, so it no longer turns off TLS checks; use `--insecure` for that
 
+### Fixed
+
+- With `-e -a -w FILE` the metadata names on stdout get their `Meta data found:` line again, so they don't run into the emails
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
