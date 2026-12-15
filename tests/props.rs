@@ -64,7 +64,7 @@ proptest! {
             prop_assert!(w.chars().any(char::is_alphanumeric), "{w:?}");
             prop_assert!(opts.with_numbers || !w.chars().any(char::is_numeric), "{w:?}");
             prop_assert!(!opts.lowercase || w.to_lowercase() == w, "{w:?}");
-            prop_assert!(!w.starts_with(['\'', '\u{2019}']) && !w.ends_with(['\'', '\u{2019}']), "{w:?}");
+            prop_assert!(!w.contains(['\'', '\u{2019}']), "{w:?}");
             prop_assert!(!w.contains(char::is_whitespace), "{w:?}");
             if !opts.lowercase {
                 prop_assert!(haystack.contains(&w), "{w:?} not in {s:?}");
