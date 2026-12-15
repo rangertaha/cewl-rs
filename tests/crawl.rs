@@ -289,6 +289,21 @@ async fn path_filters_apply_to_the_start_url() {
 }
 
 #[tokio::test]
+async fn path_filters_apply_when_the_start_url_redirects() {
+    let f = start_server().await;
+    let start = Url::parse(&format!("http://127.0.0.1:{}/moved", f.port)).unwrap();
+    let mut cfg = Config::new(start);
+    cfg.exclude = ["/redirected".to_string()].into();
+    assert!(crawl(&cfg).await.unwrap().pages.is_empty());
+    cfg.exclude.clear();
+    cfg.allowed = Some(regex::Regex::new("^/moved").unwrap());
+    assert!(crawl(&cfg).await.unwrap().pages.is_empty());
+    let p = paths(&f);
+    assert!(p.contains(&"/moved".to_string()), "{p:?}");
+    assert!(!p.contains(&"/redirected".to_string()), "{p:?}");
+}
+
+#[tokio::test]
 async fn ignore_robots() {
     let f = start_server().await;
     let mut cfg = config(&f);

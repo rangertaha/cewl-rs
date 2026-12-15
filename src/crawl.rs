@@ -648,10 +648,13 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                         ));
                     }
                     continue;
-                } else if let Some(why) = filtered(cfg, &target) {
-                    if cfg.verbose {
-                        cfg.progress(format_args!("skipped {url}: redirected to {target}, {why}"));
-                    }
+                }
+                // Also for the start page, as the filters apply to it too.
+                if let Some(why) = filtered(cfg, &target) {
+                    cfg.skipped(
+                        depth,
+                        format_args!("skipped {url}: redirected to {target}, {why}"),
+                    );
                     continue;
                 }
                 if seen.insert(target.to_string()) {
