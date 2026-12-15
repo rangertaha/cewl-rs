@@ -1,5 +1,13 @@
+use std::borrow::Cow;
+use std::cell::{Cell, Ref};
+use std::rc::Rc;
+
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
-use scraper::{ElementRef, Html, Node};
+use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer};
+use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeBuilder, TreeSink};
+use html5ever::{Attribute, ParseOpts, QualName, TokenizerResult};
+use scraper::{ElementRef, Html, HtmlTreeSink, Node};
 use url::Url;
 
 const SKIP_TAGS: &[&str] = &["script", "style", "template", "noscript"];
@@ -77,7 +85,7 @@ fn meta_charset(body: &[u8]) -> Option<&'static Encoding> {
 /// Pulls visible text, links and mailto addresses out of an HTML document.
 /// With `attrs`, alt/title attributes and meta description/keywords are added to the text.
 pub fn parse_html(body: &str, page_url: &Url, attrs: bool) -> Page {
-    let doc = Html::parse_document(body);
+    let doc = parse_document(body, PARSE_BUDGET);
     let mut page = Page::default();
 
     // Like browsers, a data: or javascript: base is ignored.
@@ -98,6 +106,323 @@ pub fn parse_html(body: &str, page_url: &Url, attrs: bool) -> Page {
     emails.dedup();
     page.emails = emails;
     page
+}
+
+/// How many times the parser may look at an open element. Each start tag
+/// like `<div>` makes it look through the open elements, so a page nested
+/// thousands deep takes time that grows with the square of its depth. Real
+/// pages use a small fraction of this; a page that uses it all is read up to
+/// that point, after about half a second.
+const PARSE_BUDGET: u64 = 100_000_000;
+
+/// Formatting elements (`<b>`, `<font>` and so on) whose `alt` and `title`
+/// are kept; see [`Budgeted::process_token`].
+const MAX_FORMATTING_ATTRS: usize = 200;
+
+/// Formatting elements other than `<a>`, which the parser keeps in a list
+/// it looks through for each new one.
+const FORMATTING: &[&str] = &[
+    "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
+];
+
+/// Parses an HTML document, leaving out the rest of it once the parser has
+/// looked at `budget` open elements.
+fn parse_document(body: &str, budget: u64) -> Html {
+    // The tokenizer checks each attribute of a tag against the ones before
+    // it, so a tag with a million attributes takes minutes. Stop before the
+    // tag that would make that too much.
+    let body = &body[..attributes_cut(body, ATTRIBUTE_BUDGET)];
+    let work = Rc::new(Cell::new(0));
+    let sink = CountingSink {
+        inner: HtmlTreeSink::new(Html::new_document()),
+        work: work.clone(),
+    };
+    let opts = ParseOpts::default();
+    let builder = Budgeted {
+        inner: TreeBuilder::new(sink, opts.tree_builder),
+        work,
+        budget,
+        formatting_attrs: Cell::new(0),
+    };
+    let tokenizer = Tokenizer::new(builder, opts.tokenizer);
+    let input = BufferQueue::default();
+    input.push_back(StrTendril::from_slice(body));
+    while !matches!(tokenizer.feed(&input), TokenizerResult::Done) {}
+    tokenizer.end();
+    tokenizer.sink.inner.sink.finish()
+}
+
+/// A node in scraper's tree.
+type NodeId = <HtmlTreeSink as TreeSink>::Handle;
+
+/// How many pairs of attributes in the same tag the tokenizer may compare;
+/// see [`attributes_cut`]. One tag with 10,000 attributes is 50 million.
+const ATTRIBUTE_BUDGET: u64 = 50_000_000;
+
+/// Where to cut `html` so that its tags have at most `budget` pairs of
+/// attributes (n * (n - 1) / 2 for a tag with n), counted as the tokenizer
+/// would. Comments are skipped; text that only looks like tags (in a
+/// script, say) counts too, which can only cut a page sooner.
+fn attributes_cut(html: &str, budget: u64) -> usize {
+    let b = html.as_bytes();
+    let find = |from: usize, needle: &[u8]| {
+        b[from.min(b.len())..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|p| from + p)
+    };
+    let mut cost = 0u64;
+    let mut i = 0;
+    while let Some(start) = find(i, b"<") {
+        let next = b.get(start + 1).copied().unwrap_or(0);
+        if b[start..].starts_with(b"<!--") {
+            i = find(start + 4, b"-->").map_or(b.len(), |e| e + 3);
+            continue;
+        }
+        let name_at = if next == b'/' { start + 2 } else { start + 1 };
+        if !b.get(name_at).is_some_and(u8::is_ascii_alphabetic) {
+            // "<!", "<?" and a stray "<" have no attributes
+            i = start + 1;
+            continue;
+        }
+        let mut j = name_at;
+        while j < b.len() && !matches!(b[j], b'>' | b'/') && !b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        let mut attrs = 0u64;
+        loop {
+            while j < b.len() && (b[j] == b'/' || b[j].is_ascii_whitespace()) {
+                j += 1;
+            }
+            if j >= b.len() || b[j] == b'>' {
+                break;
+            }
+            attrs += 1;
+            // the name (which may start with '=')
+            j += 1;
+            while j < b.len() && !matches!(b[j], b'>' | b'/' | b'=') && !b[j].is_ascii_whitespace()
+            {
+                j += 1;
+            }
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if b.get(j) != Some(&b'=') {
+                continue;
+            }
+            j += 1;
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            match b.get(j) {
+                Some(&q) if q == b'"' || q == b'\'' => {
+                    j = find(j + 1, &[q]).map_or(b.len(), |e| e + 1);
+                }
+                _ => {
+                    while j < b.len() && b[j] != b'>' && !b[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                }
+            }
+        }
+        cost += attrs * attrs.saturating_sub(1) / 2;
+        if cost > budget {
+            return start;
+        }
+        i = j;
+    }
+    b.len()
+}
+
+/// Passes tokens on to the tree builder until it has used up its budget.
+struct Budgeted {
+    inner: TreeBuilder<NodeId, CountingSink>,
+    work: Rc<Cell<u64>>,
+    budget: u64,
+    /// Formatting elements seen with an `alt` or `title`.
+    formatting_attrs: Cell<usize>,
+}
+
+impl TokenSink for Budgeted {
+    type Handle = NodeId;
+
+    fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
+        if self.work.get() >= self.budget && !matches!(token, Token::EOFToken) {
+            return TokenSinkResult::Continue;
+        }
+        let token = match token {
+            // The parser compares each new formatting element, attributes
+            // and all, with the ones still in its list, and only drops a
+            // copy once there are three alike. So a page of `<b id=1>`,
+            // `<b id=2>` and so on takes time that grows with the square of
+            // their number, which isn't counted as work. Only `alt` and
+            // `title` are read from these elements, and only for the first
+            // few of them, so the rest are alike.
+            Token::TagToken(mut tag)
+                if tag.kind == TagKind::StartTag && FORMATTING.contains(&&*tag.name) =>
+            {
+                tag.attrs
+                    .retain(|a| matches!(&*a.name.local, "alt" | "title"));
+                if !tag.attrs.is_empty() {
+                    let n = self.formatting_attrs.get() + 1;
+                    self.formatting_attrs.set(n);
+                    if n > MAX_FORMATTING_ATTRS {
+                        tag.attrs.clear();
+                    }
+                }
+                Token::TagToken(tag)
+            }
+            token => token,
+        };
+        self.inner.process_token(token, line_number)
+    }
+
+    fn end(&self) {
+        self.inner.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.inner
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+/// scraper's tree sink, counting how often the parser looks at an element.
+/// That's what it does for each open element when it checks the scope of a
+/// tag, so the count is the work it has done.
+struct CountingSink {
+    inner: HtmlTreeSink,
+    work: Rc<Cell<u64>>,
+}
+
+/// What creating an element counts for, next to looking at one.
+const CREATE_WORK: u64 = 32;
+
+impl CountingSink {
+    fn count(&self) {
+        self.add(1);
+    }
+
+    fn add(&self, n: u64) {
+        self.work.set(self.work.get() + n);
+    }
+}
+
+impl TreeSink for CountingSink {
+    type Handle = <HtmlTreeSink as TreeSink>::Handle;
+    type Output = Html;
+    type ElemName<'a> = Ref<'a, QualName>;
+
+    fn finish(self) -> Html {
+        self.inner.finish()
+    }
+    fn parse_error(&self, msg: Cow<'static, str>) {
+        self.inner.parse_error(msg);
+    }
+    fn get_document(&self) -> Self::Handle {
+        self.inner.get_document()
+    }
+    fn elem_name<'a>(&'a self, target: &'a Self::Handle) -> Self::ElemName<'a> {
+        self.count();
+        self.inner.elem_name(target)
+    }
+    fn create_element(
+        &self,
+        name: QualName,
+        attrs: Vec<Attribute>,
+        flags: ElementFlags,
+    ) -> Self::Handle {
+        // The parser can create many elements for a bit of text, to reopen
+        // the formatting elements (<b>, <i> ...) the text is in.
+        self.add(CREATE_WORK);
+        self.inner.create_element(name, attrs, flags)
+    }
+    fn create_comment(&self, text: StrTendril) -> Self::Handle {
+        self.inner.create_comment(text)
+    }
+    fn create_pi(&self, target: StrTendril, data: StrTendril) -> Self::Handle {
+        self.inner.create_pi(target, data)
+    }
+    fn append(&self, parent: &Self::Handle, child: NodeOrText<Self::Handle>) {
+        self.inner.append(parent, child);
+    }
+    fn append_based_on_parent_node(
+        &self,
+        element: &Self::Handle,
+        prev_element: &Self::Handle,
+        child: NodeOrText<Self::Handle>,
+    ) {
+        self.inner
+            .append_based_on_parent_node(element, prev_element, child);
+    }
+    fn append_doctype_to_document(
+        &self,
+        name: StrTendril,
+        public_id: StrTendril,
+        system_id: StrTendril,
+    ) {
+        self.inner
+            .append_doctype_to_document(name, public_id, system_id);
+    }
+    fn mark_script_already_started(&self, node: &Self::Handle) {
+        self.inner.mark_script_already_started(node);
+    }
+    fn pop(&self, node: &Self::Handle) {
+        self.inner.pop(node);
+    }
+    fn get_template_contents(&self, target: &Self::Handle) -> Self::Handle {
+        self.inner.get_template_contents(target)
+    }
+    fn same_node(&self, x: &Self::Handle, y: &Self::Handle) -> bool {
+        self.count();
+        self.inner.same_node(x, y)
+    }
+    fn set_quirks_mode(&self, mode: QuirksMode) {
+        self.inner.set_quirks_mode(mode);
+    }
+    fn append_before_sibling(&self, sibling: &Self::Handle, new_node: NodeOrText<Self::Handle>) {
+        self.inner.append_before_sibling(sibling, new_node);
+    }
+    fn add_attrs_if_missing(&self, target: &Self::Handle, attrs: Vec<Attribute>) {
+        self.inner.add_attrs_if_missing(target, attrs);
+    }
+    fn associate_with_form(
+        &self,
+        target: &Self::Handle,
+        form: &Self::Handle,
+        nodes: (&Self::Handle, Option<&Self::Handle>),
+    ) {
+        self.inner.associate_with_form(target, form, nodes);
+    }
+    fn remove_from_parent(&self, target: &Self::Handle) {
+        self.inner.remove_from_parent(target);
+    }
+    fn reparent_children(&self, node: &Self::Handle, new_parent: &Self::Handle) {
+        self.inner.reparent_children(node, new_parent);
+    }
+    fn is_mathml_annotation_xml_integration_point(&self, handle: &Self::Handle) -> bool {
+        self.inner
+            .is_mathml_annotation_xml_integration_point(handle)
+    }
+    fn set_current_line(&self, line_number: u64) {
+        self.inner.set_current_line(line_number);
+    }
+    fn allow_declarative_shadow_roots(&self, intended_parent: &Self::Handle) -> bool {
+        self.inner.allow_declarative_shadow_roots(intended_parent)
+    }
+    fn attach_declarative_shadow(
+        &self,
+        location: &Self::Handle,
+        template: &Self::Handle,
+        attrs: &[Attribute],
+    ) -> bool {
+        self.inner
+            .attach_declarative_shadow(location, template, attrs)
+    }
+    fn maybe_clone_an_option_into_selectedcontent(&self, option: &Self::Handle) {
+        self.inner
+            .maybe_clone_an_option_into_selectedcontent(option);
+    }
 }
 
 /// Moves the text gathered so far into `page.text`.
@@ -350,6 +675,58 @@ mod tests {
         let page = parse_html(&html, &url(), false);
         assert_eq!(page.text, ["deep wordsx"]);
         assert_eq!(page.links[0].as_str(), "http://example.test/x");
+    }
+
+    #[test]
+    fn parsing_stops_when_the_budget_is_spent() {
+        // each <div> looks through all the open elements
+        let html = format!("<p>first</p>{}<p>last</p>", "<div>".repeat(2_000));
+        let all = parse_document(&html, PARSE_BUDGET);
+        assert!(all.root_element().text().any(|t| t == "last"));
+        let part = parse_document(&html, 100_000);
+        let text: Vec<&str> = part.root_element().text().collect();
+        assert_eq!(text, ["first"]);
+    }
+
+    #[test]
+    fn deeply_nested_divs_are_cut_short() {
+        // 100,000 levels took minutes; the budget stops it after a part
+        let html = format!("<p>start</p>{}end", "<div>".repeat(100_000));
+        let page = parse_html(&html, &url(), false);
+        assert_eq!(page.text, ["start"]);
+    }
+
+    #[test]
+    fn formatting_elements_keep_alt_and_title_only_for_the_first_few() {
+        let html: String = (0..MAX_FORMATTING_ATTRS + 5)
+            .map(|i| format!("<b title=t{i} id=x{i}>w</b>"))
+            .collect();
+        let page = parse_html(&html, &url(), true);
+        let titles: Vec<&String> = page.text.iter().filter(|t| t.starts_with('t')).collect();
+        assert_eq!(titles.len(), MAX_FORMATTING_ATTRS);
+        assert_eq!(titles[0], "t0");
+        // links in <a> are always kept
+        let html: String = (0..1000).map(|i| format!("<a href=/{i}>w</a>")).collect();
+        assert_eq!(parse_html(&html, &url(), false).links.len(), 1000);
+    }
+
+    #[test]
+    fn tags_with_too_many_attributes_are_cut() {
+        let attrs = |n: usize| (0..n).map(|i| format!(" a{i}=x")).collect::<String>();
+        let html = format!("<p{}>one</p><p{}>two</p>", attrs(10), attrs(100));
+        assert_eq!(attributes_cut(&html, 1_000_000), html.len());
+        // 45 pairs in the first tag, 4,950 in the second
+        assert_eq!(attributes_cut(&html, 100), html.find("</p>").unwrap() + 4);
+        // quoted values, comments and end tags
+        let html = r#"<p a="x y>z" b='>' c=d e>t</p><!-- <p f g h> --></p i j>"#;
+        // 6 pairs in the first tag, 1 in the last; the comment doesn't count
+        assert_eq!(attributes_cut(html, 7), html.len());
+        assert_eq!(attributes_cut(html, 5), 0);
+        assert_eq!(attributes_cut(html, 6), html.rfind("</p").unwrap());
+        // a page of one tag with a million attributes is read up to it
+        let html = format!("<p>before</p><p{}>after", attrs(1_000_000));
+        let page = parse_html(&html, &url(), false);
+        assert_eq!(page.text, ["before"]);
     }
 
     #[test]
