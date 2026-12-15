@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::extract;
+use crate::meta;
 use crate::robots::Robots;
 use crate::words::{self, WordOptions};
 
@@ -36,6 +37,8 @@ pub struct Config {
     pub words: WordOptions,
     /// Also count groups of this many words next to each other (0 = off).
     pub groups: usize,
+    /// Read author names from linked PDF and Office documents, like CeWL's `-a`.
+    pub meta: bool,
     pub user_agent: String,
     pub headers: Vec<String>,
     /// HTTP basic or digest auth, only sent to the start host.
@@ -64,6 +67,7 @@ impl Config {
             attrs: false,
             words: WordOptions::default(),
             groups: 0,
+            meta: false,
             user_agent: default_user_agent(),
             headers: Vec::new(),
             auth: None,
@@ -104,7 +108,11 @@ pub struct CrawlResult {
     /// Word groups and their counts, with [`Config::groups`].
     pub groups: HashMap<String, usize>,
     pub emails: BTreeSet<String>,
+    /// Names from document metadata, with [`Config::meta`].
+    pub meta: BTreeSet<String>,
     pub pages: Vec<Url>,
+    /// Documents read for metadata.
+    pub documents: usize,
     /// The crawl was stopped early by [`crawl_until`]'s `stop` future.
     pub interrupted: bool,
 }
@@ -130,6 +138,7 @@ struct PageData {
 
 enum Outcome {
     Page(PageData),
+    Document { names: Vec<String>, truncated: bool },
     Redirect(Url),
     Skipped(String),
 }
@@ -453,6 +462,7 @@ async fn fetch_page(
     attrs: bool,
     opts: WordOptions,
     groups: usize,
+    meta: bool,
 ) -> Result<Outcome> {
     throttle.wait().await;
     let resp = http.send(&url).await?;
@@ -472,6 +482,15 @@ async fn fetch_page(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("text/html")
         .to_ascii_lowercase();
+    // A document is decided by its extension first, as in CeWL, so a PDF
+    // sent as application/octet-stream is still read.
+    if meta && meta::is_document(&url, &content_type) {
+        let (bytes, truncated) = read_limited(resp, meta::MAX_DOC_BYTES).await?;
+        let names = tokio::task::spawn_blocking(move || meta::extract(&bytes))
+            .await
+            .context("reading document metadata failed")?;
+        return Ok(Outcome::Document { names, truncated });
+    }
     if !content_type.contains("html") {
         return Ok(Outcome::Skipped(format!("content type {content_type}")));
     }
@@ -570,6 +589,7 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 cfg.attrs,
                 cfg.words.clone(),
                 cfg.groups,
+                cfg.meta,
             );
             inflight.spawn(async move { (url, depth, hops, task.await) });
         }
@@ -609,6 +629,17 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 } else if cfg.verbose || depth == 0 {
                     eprintln!("skipped {url}: redirected to {target}, already seen");
                 }
+                continue;
+            }
+            Ok(Outcome::Document { names, truncated }) => {
+                if cfg.verbose {
+                    if truncated {
+                        eprintln!("{url}: only read the first {} bytes", meta::MAX_DOC_BYTES);
+                    }
+                    eprintln!("{url}: {} names in the metadata", names.len());
+                }
+                result.documents += 1;
+                result.meta.extend(names);
                 continue;
             }
             Ok(Outcome::Skipped(why)) => {

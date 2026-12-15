@@ -92,6 +92,34 @@ wholesale@harbor-coffee.test
 
 Without `-o`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
 
+`-a` also reads the linked PDF and Office files and lists the names in their metadata, like CeWL's `-a`. These are often the usernames of the people who wrote them:
+
+```
+$ cewl-rs -a -d 1 http://127.0.0.1:8765/ | tail -12
+
+Meta data found:
+Dave
+Jacko
+John McNamara
+Steve Canny
+TeX
+Word
+XeTeX output 2009.09.21:0949
+groff version 1.23.0
+jacko
+kawait
+```
+
+That site links to sample documents from a Kali install. Names that differ only in case are both kept, as CeWL does.
+
+The names are read from the same fields CeWL gets from exiftool:
+
+* PDF: Author and Creator from the document info (also when it's in a compressed object stream), any other `/Author` in the file, and the XMP author and creator fields
+* Word, Excel and PowerPoint 2007 and later (docx, xlsx, pptx and the other x and m types): creator and last modified by
+* Word, Excel and PowerPoint 97-2003 (doc, xls, ppt): author and last saved by
+
+A link is read as a document when its extension is one of those CeWL reads (pdf, doc, docx, xls, ppt and the like) or its content type says PDF or Office. Up to 20 MB of each is read, in memory, so CeWL's `--meta-temp-dir` is accepted and ignored. Documents follow the same robots.txt, offsite, `--exclude` and `--allowed` rules as pages, but their text isn't added to the words. The names come after the emails, under a `Meta data found:` line, or go to `--meta-file` (also `--meta_file`, which implies `-a`). With `--json` they are in a `metadata` list.
+
 `-v` prints what it fetches and skips to stderr:
 
 ```
@@ -146,6 +174,8 @@ Other options:
     --with-numbers     keep words that contain digits
 -g, --groups           also list groups of N words next to each other
     --attrs            also read alt/title attributes and meta description/keywords
+-a, --meta             list author names from linked PDF and Office files
+    --meta-file        write them to this file instead of stdout (implies -a)
 -u, --user-agent       default "cewl-rs/0.1.0 (+https://github.com/rangertaha/cewl-rs)"
 -H, --header           extra header, e.g. -H "Cookie: a=b", can be repeated
                        (Authorization and Cookie only go to the start host,
@@ -190,6 +220,7 @@ On the fixture site with `-d 2`:
 * cewl found 81 unique words. cewl-rs with `--ignore-robots --attrs` found 77, and all 77 are in cewl's list.
 * Only in cewl: `old`, `address`, `archive` (from an HTML comment) and `Probat` (cewl keeps the letters of `Probat5`; cewl-rs drops words with digits unless `--with-numbers` is set).
 * cewl doesn't fetch robots.txt, so it crawls `/private/`. It also reads alt, title and meta text by default. cewl-rs does neither unless asked, which is why its default list has 65 words.
+* With `-a`, both tools found the same 10 names in 14 sample documents from a Kali install (8 PDF, 2 docx, 2 xls, 1 pptx, and a .doc that is really a text file), served on 127.0.0.1. cewl keeps spaces around a name (` XeTeX output ...`); cewl-rs trims them.
 * cewl checks `--allowed` and `--exclude` against the start URL too, so `cewl --allowed '^/blog/' http://site/` fetches nothing. cewl-rs always fetches the start URL and applies them to the links and redirects it follows.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
 * In cewl `-o` means offsite; in cewl-rs it is the output file (`--offsite` is the long flag).
@@ -210,7 +241,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in [CHANGELOG.md](CHA
 ## License
 
 MIT, see [LICENSE](LICENSE). cewl-rs is a separate implementation and shares no code with CeWL.
-
-## TODO
-
-* Metadata from linked documents (PDF, Office files), like cewl's `-a`
