@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A password in the start URL (`http://user:pass@host/`) is shown as `***` in `-v` lines and errors instead of in full
 - A link or redirect to another port or scheme on the same host is offsite, as in CeWL, so it's only followed with `-o`
 - Words are split at apostrophes, as in CeWL, so `don't` gives `don` and `t`
+- The words and links of an HTML error page (a custom 404, say) are used, as in CeWL, which reads every response but a redirect or a 401
 
 ## [0.1.0] - 2026-12-12
 

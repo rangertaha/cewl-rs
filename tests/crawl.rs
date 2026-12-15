@@ -135,6 +135,19 @@ fn page(f: &Fixture, path: &str) -> Response {
         )
             .into_response(),
         "/notes.txt" => ([(header::CONTENT_TYPE, "text/plain")], "plaintextword").into_response(),
+        "/gone.txt" => (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain")],
+            "gonetextword",
+        )
+            .into_response(),
+        "/login" => (StatusCode::UNAUTHORIZED, Html("<p>loginword</p>")).into_response(),
+        "/broken" => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Html(r#"<p>servererrorword</p><a href="/behind-error">x</a>"#),
+        )
+            .into_response(),
+        "/behind-error" => Html("<p>behinderrorword</p>").into_response(),
         _ => (StatusCode::NOT_FOUND, Html("<p>notfoundword</p>")).into_response(),
     }
 }
@@ -184,6 +197,8 @@ async fn default_crawl() {
     );
     assert!(has(&r, "redirectedword"));
     assert!(has(&r, "café") && has(&r, "naïve") && has(&r, "résumé"));
+    // the text of an HTML 404 page is kept, as in CeWL
+    assert!(has(&r, "notfoundword"));
 
     for w in [
         "scriptword",
@@ -192,7 +207,6 @@ async fn default_crawl() {
         "hiddenword",
         "offsiteword",
         "plaintextword",
-        "notfoundword",
         "Kitten",
         "Metadescription",
         "101",
@@ -207,6 +221,26 @@ async fn default_crawl() {
     assert!(!p.contains(&"/private/hidden".to_string()));
     // the same path with an escaped letter is disallowed too
     assert!(!p.contains(&"/%70rivate/hidden".to_string()), "{p:?}");
+}
+
+#[tokio::test]
+async fn error_pages_are_read_like_cewl() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 1;
+    // a 500 page's words and links are used, as in CeWL
+    cfg.start = Url::parse(&format!("http://127.0.0.1:{}/broken", f.port)).unwrap();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "servererrorword") && has(&r, "behinderrorword"));
+    assert_eq!(r.pages.len(), 2);
+
+    // but not a 401 or an error that isn't HTML
+    for path in ["/login", "/gone.txt"] {
+        cfg.start = Url::parse(&format!("http://127.0.0.1:{}{path}", f.port)).unwrap();
+        let r = crawl(&cfg).await.unwrap();
+        assert!(r.pages.is_empty(), "{path}");
+        assert!(r.words.is_empty(), "{path}");
+    }
 }
 
 #[tokio::test]
@@ -1112,7 +1146,7 @@ async fn cli_says_why_the_start_page_was_skipped() {
     let f = start_server().await;
     for (path, why) in [
         ("/private/hidden", "robots.txt disallows"),
-        ("/missing", "404"),
+        ("/gone.txt", "404"),
         ("/notes.txt", "text/plain"),
     ] {
         let args = vec![format!("http://127.0.0.1:{}{path}", f.port)];
@@ -1391,7 +1425,6 @@ async fn cli_verbose_reports_redirects_and_cut_off_pages() {
         ),
         format!("robots.txt disallows {base}/private/hidden"),
         format!("skipped {base}/notes.txt: content type text/plain"),
-        format!("skipped {base}/missing: status 404 Not Found"),
     ] {
         assert!(stdout.lines().any(|l| l == line), "{line}\n{stdout}");
     }

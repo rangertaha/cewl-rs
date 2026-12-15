@@ -518,7 +518,9 @@ async fn fetch_page(
             None => Outcome::Skipped(format!("status {status} without a usable Location")),
         });
     }
-    if !status.is_success() {
+    // Like CeWL, the text of an error page (a custom 404, say) is read too,
+    // as it can leak words. Only a 401 is skipped, as in CeWL.
+    if status == StatusCode::UNAUTHORIZED {
         return Ok(Outcome::Skipped(format!("status {status}")));
     }
     let content_type = resp
@@ -530,11 +532,17 @@ async fn fetch_page(
     // A document is decided by its extension first, as in CeWL, so a PDF
     // sent as application/octet-stream is still read.
     if meta && meta::is_document(&url, &content_type) {
+        if !status.is_success() {
+            return Ok(Outcome::Skipped(format!("status {status}")));
+        }
         let (bytes, truncated) = read_limited(resp, meta::MAX_DOC_BYTES).await?;
         let names = tokio::task::spawn_blocking(move || meta::extract(&bytes))
             .await
             .context("reading document metadata failed")?;
         return Ok(Outcome::Document { names, truncated });
+    }
+    if !status.is_success() && !content_type.contains("html") {
+        return Ok(Outcome::Skipped(format!("status {status}")));
     }
     if !content_type.contains("html") {
         return Ok(Outcome::Skipped(format!("content type {content_type}")));

@@ -261,13 +261,8 @@ fn password_in_the_start_url_is_never_printed() {
     }
 
     // errors on stderr, without -v
-    let missing = format!("{url}missing.html");
     let refused = "http://bob:hunter2@127.0.0.1:9/";
-    for args in [
-        vec!["--ignore-robots", missing.as_str()],
-        vec![refused],
-        vec!["--allowed", "^/x", url.as_str()],
-    ] {
+    for args in [vec![refused], vec!["--allowed", "^/x", url.as_str()]] {
         let out = run_full(&args);
         assert!(!out.status.success());
         let stderr = String::from_utf8_lossy(&out.stderr);
