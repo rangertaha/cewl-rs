@@ -1,4 +1,6 @@
-use unicode_segmentation::UnicodeSegmentation;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 #[derive(Debug, Clone)]
 pub struct WordOptions {
@@ -31,22 +33,30 @@ impl WordOptions {
         if !word.chars().any(char::is_alphanumeric) {
             return false;
         }
-        self.with_numbers || !word.chars().any(char::is_numeric)
+        // Digits, not number letters like "Ⅻ", which CeWL keeps as letters.
+        self.with_numbers || !word.chars().any(|c| c.is_numeric() && !c.is_alphabetic())
     }
 }
 
-/// Splits text into words using Unicode word boundaries (UAX #29).
-/// Tokens like "example.com" or "3.14" are split further on ASCII punctuation;
-/// apostrophes inside a word are kept.
+/// A word: a run of letters (with their combining marks) and digits, as in
+/// CeWL, which turns everything else into spaces. So Chinese or Japanese text
+/// between spaces and punctuation stays one word. Apostrophes inside a word
+/// are kept.
+static WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Alphabetic}\p{M}\p{Nd}]+(?:['\x{2019}][\p{Alphabetic}\p{M}\p{Nd}]+)*")
+        .expect("word regex is valid")
+});
+
+/// Splits text into words, like CeWL: runs of letters and digits. Words with
+/// digits are dropped unless [`WordOptions::with_numbers`] is set.
 pub fn tokenize(text: &str, opts: &WordOptions) -> Vec<String> {
     split(text, opts).filter(|w| opts.keep(w)).collect()
 }
 
 fn split<'a>(text: &'a str, opts: &'a WordOptions) -> impl Iterator<Item = String> + 'a {
-    text.unicode_words()
-        .flat_map(|token| token.split(|c: char| c.is_ascii_punctuation() && c != '\''))
+    WORD.find_iter(text)
+        .map(|m| m.as_str())
         .map(|part| {
-            let part = part.trim_matches(|c| c == '\'' || c == '\u{2019}');
             // Lowercase and convert first: both can change the length ("İ"
             // becomes "i̇", "ä" "ae"), and the length limits apply to the word
             // that is printed. Lowercasing comes first so that "ẞ" ends up as
@@ -234,6 +244,36 @@ mod tests {
         assert!(!o.keep("--"));
         assert!(!o.keep("\u{2019}\u{2019}"));
         assert!(o.keep("a"));
+    }
+
+    #[test]
+    fn chinese_and_japanese_runs_are_words() {
+        // as in CeWL, a run of letters between spaces and punctuation
+        assert_eq!(
+            tokenize("欢迎来到我们的网站，产品介绍。日本語のテキスト", &opts()),
+            ["欢迎来到我们的网站", "产品介绍", "日本語のテキスト"]
+        );
+        // "日本" is two characters, kept with -m 2
+        let o = WordOptions {
+            min_len: 2,
+            ..opts()
+        };
+        assert_eq!(tokenize("日本 中", &o), ["日本"]);
+    }
+
+    #[test]
+    fn letters_and_digits_only() {
+        let o = WordOptions {
+            with_numbers: true,
+            ..opts()
+        };
+        // CeWL keeps letters and digits; anything else splits words
+        assert_eq!(
+            tokenize("abc_def x²yzw ١٢٣ Ⅻth well-known", &o),
+            ["abc", "def", "yzw", "١٢٣", "Ⅻth", "well", "known"]
+        );
+        // number letters aren't digits
+        assert_eq!(tokenize("Ⅻth ١٢٣", &opts()), ["Ⅻth"]);
     }
 
     #[test]
