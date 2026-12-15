@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Words are split at apostrophes, as in CeWL, so `don't` gives `don` and `t`
 - The words and links of an HTML error page (a custom 404, say) are used, as in CeWL, which reads every response but a redirect or a 401
 - A page that would keep the HTML parser busy for minutes (elements nested thousands deep, or a tag with a huge number of attributes) is read up to the point where it has done about a second of work
+- `--lowercase` lowercases letter by letter, like CeWL, so a final capital sigma becomes σ, not ς
 
 ## [0.1.0] - 2026-12-12
 

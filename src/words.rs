@@ -59,8 +59,10 @@ fn split<'a>(text: &'a str, opts: &'a WordOptions) -> impl Iterator<Item = Strin
             // becomes "i̇", "ä" "ae"), and the length limits apply to the word
             // that is printed. Lowercasing comes first so that "ẞ" ends up as
             // "ss", as in CeWL.
+            // Letter by letter, like Ruby's downcase in CeWL, so a final "Σ"
+            // is "σ" rather than "ς".
             let word = if opts.lowercase {
-                part.to_lowercase()
+                part.chars().flat_map(char::to_lowercase).collect()
             } else {
                 part.to_string()
             };
@@ -213,6 +215,19 @@ mod tests {
             tokenize("Straße ÉCOLE Rust", &o),
             ["straße", "école", "rust"]
         );
+    }
+
+    #[test]
+    fn lowercase_letter_by_letter_like_cewl() {
+        let o = WordOptions {
+            lowercase: true,
+            ..opts()
+        };
+        assert_eq!(
+            tokenize("ΟΔΟΣ ΣΊΣΥΦΟΣ Οδός", &o),
+            ["οδοσ", "σίσυφοσ", "οδός"]
+        );
+        assert_eq!(groups(&["ΟΔΟΣ ΣΟΦΟΣ".to_string()], 2, &o), ["οδοσ σοφοσ"]);
     }
 
     #[test]
