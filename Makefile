@@ -1,8 +1,18 @@
-BIN := target/release/cewl-rs
 ASSETS := target/assets
 
+# Set TARGET (e.g. x86_64-unknown-linux-musl) to build and package a static
+# binary for that target instead of the host one.
+TARGET ?=
+ifeq ($(TARGET),)
+BIN := target/release/cewl-rs
+TARGET_FLAG :=
+else
+BIN := target/$(TARGET)/release/cewl-rs
+TARGET_FLAG := --target $(TARGET)
+endif
+
 build:
-	cargo build --release --locked
+	cargo build --release --locked $(TARGET_FLAG)
 
 test:
 	cargo fmt --all -- --check
@@ -27,10 +37,10 @@ assets: build
 	$(BIN) --completions fish > $(ASSETS)/cewl-rs.fish
 
 deb: assets
-	cargo deb --no-build --locked
+	cargo deb --no-build --locked $(TARGET_FLAG)
 
 rpm: assets
-	cargo generate-rpm
+	cargo generate-rpm $(TARGET_FLAG)
 
 clean:
 	cargo clean
