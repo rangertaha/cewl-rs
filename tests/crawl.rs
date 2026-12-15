@@ -8,7 +8,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
-use cewl_rs::crawl::{Config, CrawlResult};
+use cewl_rs::crawl::{Auth, AuthType, Config, CrawlResult};
 use url::Url;
 
 /// Proxy environment variables, which reqwest honours. Removed from the
@@ -700,6 +700,187 @@ async fn credentials_stay_on_the_start_host() {
         assert!(!line.contains("secret"), "{line}");
         assert!(line.contains("x-test=everywhere"), "{line}");
     }
+}
+
+const AUTH_NONCE: &str = "7b2f0c9e4d1a";
+/// A digest challenge with a lowercase scheme name, which is allowed.
+const DIGEST_CHALLENGE: &str =
+    "digest realm=\"cewl test\", qop=\"auth\", nonce=\"7b2f0c9e4d1a\", algorithm=MD5";
+
+/// Whether `h` has a valid digest response for admin/s3cret and `path`.
+fn digest_ok(h: &axum::http::HeaderMap, path: &str) -> bool {
+    let Some(v) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Ok(auth) = digest_auth::AuthorizationHeader::parse(v) else {
+        return false;
+    };
+    if auth.username != "admin" || auth.uri != path || auth.nonce != AUTH_NONCE || auth.nc == 0 {
+        return false;
+    }
+    // work out the response the client should have sent
+    let mut prompt = digest_auth::parse(&DIGEST_CHALLENGE[7..]).unwrap();
+    prompt.nc = auth.nc - 1;
+    let mut ctx = digest_auth::AuthContext::new("admin", "s3cret", path);
+    if let Some(c) = &auth.cnonce {
+        ctx.set_custom_cnonce(c.clone());
+    }
+    prompt
+        .respond(&ctx)
+        .is_ok_and(|want| want.response == auth.response)
+}
+
+/// Serves `/` (linking to `/page` and, if given, to `other`) and `/page`,
+/// but only with basic or digest auth for admin/s3cret. Logs each request's
+/// path, status and Authorization header.
+async fn start_auth_server(
+    digest: bool,
+    other: Option<String>,
+) -> (u16, Arc<Mutex<Vec<(String, u16, String)>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<(String, u16, String)>>> = Arc::default();
+    let seen = log.clone();
+    let app = Router::new().fallback(get(move |req: Request| {
+        let seen = seen.clone();
+        let other = other.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let h = req.headers();
+            let sent = h
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            let ok = if digest {
+                digest_ok(h, &path)
+            } else {
+                sent == "Basic YWRtaW46czNjcmV0"
+            };
+            let resp = if !ok {
+                let mut r = StatusCode::UNAUTHORIZED.into_response();
+                let headers = r.headers_mut();
+                // a basic challenge first, so the client has to pick the digest one
+                headers.append(
+                    header::WWW_AUTHENTICATE,
+                    "Basic realm=\"cewl test\"".parse().unwrap(),
+                );
+                if digest {
+                    headers.append(header::WWW_AUTHENTICATE, DIGEST_CHALLENGE.parse().unwrap());
+                }
+                r
+            } else {
+                match (path.as_str(), &other) {
+                    ("/robots.txt", _) => "".into_response(),
+                    ("/", Some(o)) => Html(format!(
+                        r#"<p>startword</p><a href="/page">x</a><a href="{o}/">y</a>"#
+                    ))
+                    .into_response(),
+                    ("/", None) => Html(r#"<p>startword</p><a href="/page">x</a>"#).into_response(),
+                    _ => Html("<p>pageword</p>").into_response(),
+                }
+            };
+            seen.lock()
+                .unwrap()
+                .push((path, resp.status().as_u16(), sent));
+            resp
+        }
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, log)
+}
+
+fn auth_config(port: u16, kind: AuthType, pass: &str) -> Config {
+    let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    cfg.auth = Some(Auth {
+        kind,
+        user: "admin".into(),
+        pass: pass.into(),
+    });
+    cfg
+}
+
+#[tokio::test]
+async fn basic_auth() {
+    let (port, log) = start_auth_server(false, None).await;
+    let r = crawl(&auth_config(port, AuthType::Basic, "s3cret"))
+        .await
+        .unwrap();
+    assert!(has(&r, "startword") && has(&r, "pageword"));
+    {
+        let log = log.lock().unwrap();
+        assert!(log.iter().all(|(_, status, _)| *status == 200), "{log:?}");
+    }
+
+    // without auth every page is a 401
+    let (port, _) = start_auth_server(false, None).await;
+    let cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    assert!(crawl(&cfg).await.unwrap().pages.is_empty());
+}
+
+#[tokio::test]
+async fn digest_auth() {
+    let (port, log) = start_auth_server(true, None).await;
+    let r = crawl(&auth_config(port, AuthType::Digest, "s3cret"))
+        .await
+        .unwrap();
+    assert!(has(&r, "startword") && has(&r, "pageword"));
+    let log = log.lock().unwrap();
+    // one 401 for the challenge; later requests reuse it
+    let statuses: Vec<u16> = log.iter().map(|(_, s, _)| *s).collect();
+    assert_eq!(statuses, [401, 200, 200, 200], "{log:?}");
+    assert_eq!(log[0].2, "", "the first request has no credentials");
+    // the nonce count goes up with each request
+    let nc: Vec<u32> = log[1..]
+        .iter()
+        .map(|(_, _, a)| digest_auth::AuthorizationHeader::parse(a).unwrap().nc)
+        .collect();
+    assert_eq!(nc, [1, 2, 3]);
+}
+
+#[tokio::test]
+async fn digest_auth_with_a_wrong_password_stops() {
+    let (port, log) = start_auth_server(true, None).await;
+    let r = crawl(&auth_config(port, AuthType::Digest, "wrong"))
+        .await
+        .unwrap();
+    assert!(r.pages.is_empty());
+    let log = log.lock().unwrap();
+    // robots.txt and / are each tried at most twice
+    assert!(log.len() <= 4, "{log:?}");
+    assert!(log.iter().all(|(_, s, _)| *s == 401));
+}
+
+#[tokio::test]
+async fn auth_stays_on_the_start_host() {
+    let (other_port, other_log) = start_header_logger("127.0.0.2", None).await;
+    let other = format!("http://127.0.0.2:{other_port}");
+    for digest in [false, true] {
+        let (port, _) = start_auth_server(digest, Some(other.clone())).await;
+        let kind = if digest {
+            AuthType::Digest
+        } else {
+            AuthType::Basic
+        };
+        let mut cfg = auth_config(port, kind, "s3cret");
+        cfg.offsite = true;
+        let r = crawl(&cfg).await.unwrap();
+        assert!(has(&r, "pageword") && has(&r, "otherword"));
+    }
+    let other_log = other_log.lock().unwrap();
+    assert!(!other_log.is_empty());
+    assert!(
+        other_log.iter().all(|l| !l.contains("authorization")),
+        "{other_log:?}"
+    );
+}
+
+#[tokio::test]
+async fn auth_and_an_authorization_header_conflict() {
+    let mut cfg = auth_config(9, AuthType::Basic, "s3cret");
+    cfg.headers = vec!["Authorization: Bearer x".into()];
+    let err = crawl(&cfg).await.unwrap_err();
+    assert!(format!("{err:#}").contains("not both"), "{err:#}");
 }
 
 #[tokio::test]

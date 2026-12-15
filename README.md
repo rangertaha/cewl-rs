@@ -150,6 +150,7 @@ Other options:
 -H, --header           extra header, e.g. -H "Cookie: a=b", can be repeated
                        (Authorization and Cookie only go to the start host,
                        Proxy-Authorization only to --proxy)
+    --auth-type        basic or digest, with --auth-user and --auth-pass
     --proxy            HTTP or HTTPS proxy URL
 -k, --insecure         don't verify TLS certificates
 -t, --concurrency      requests at once (default 4)
@@ -165,6 +166,12 @@ Other options:
 Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
 
 `--exclude` and `--allowed` work like CeWL's. Each line of the `--exclude` file is a path, with the query if there is one (`/logout`, `/search?q=1`), and links to exactly that path aren't followed. `--allowed` is a regex searched for in a link's path, so `--allowed '^/blog/'` stays under `/blog/`. Both also apply to redirects, but never to the start URL.
+
+`--auth-type basic` or `--auth-type digest` with `--auth-user` and `--auth-pass` logs in with HTTP auth, like CeWL (its `--auth_type`, `--auth_user` and `--auth_pass` spellings work too). Like an Authorization header from `-H`, the credentials only go to the start host. For digest auth the first request gets the server's challenge, and later requests reuse it.
+
+```
+$ cewl-rs --auth-type digest --auth-user admin --auth-pass s3cret http://127.0.0.1:8000/
+```
 
 Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables (or their lowercase forms) are used, like curl does. Only http and https proxies are supported.
 
@@ -207,4 +214,3 @@ MIT, see [LICENSE](LICENSE). cewl-rs is a separate implementation and shares no 
 ## TODO
 
 * Metadata from linked documents (PDF, Office files), like cewl's `-a`
-* Basic and digest auth options
