@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use regex::Regex;
 use reqwest::header::{
     CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION, PROXY_AUTHORIZATION,
 };
@@ -21,6 +22,11 @@ pub struct Config {
     pub depth: usize,
     pub offsite: bool,
     pub max_pages: Option<usize>,
+    /// Paths not to follow, compared with a link's path and query, like
+    /// CeWL's `--exclude`.
+    pub exclude: HashSet<String>,
+    /// Only follow links whose path matches, like CeWL's `--allowed`.
+    pub allowed: Option<Regex>,
     pub concurrency: usize,
     pub delay: Duration,
     pub robots: bool,
@@ -46,6 +52,8 @@ impl Config {
             depth: 2,
             offsite: false,
             max_pages: None,
+            exclude: HashSet::new(),
+            allowed: None,
             concurrency: 4,
             delay: Duration::ZERO,
             robots: true,
@@ -272,6 +280,22 @@ fn redirect_target(resp: &reqwest::Response) -> Option<Url> {
     matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
+/// Why a link or redirect is skipped by `--exclude` or `--allowed`, if it is.
+/// The start URL is always fetched.
+fn filtered(cfg: &Config, url: &Url) -> Option<&'static str> {
+    if cfg.exclude.contains(&robots_path(url)) {
+        return Some("excluded by --exclude");
+    }
+    if cfg
+        .allowed
+        .as_ref()
+        .is_some_and(|re| !re.is_match(url.path()))
+    {
+        return Some("path doesn't match --allowed");
+    }
+    None
+}
+
 fn robots_path(url: &Url) -> String {
     match url.query() {
         Some(q) => format!("{}?{q}", url.path()),
@@ -489,6 +513,11 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                         eprintln!("skipped {url}: redirected offsite to {target}");
                     }
                     continue;
+                } else if let Some(why) = filtered(cfg, &target) {
+                    if cfg.verbose {
+                        eprintln!("skipped {url}: redirected to {target}, {why}");
+                    }
+                    continue;
                 }
                 if seen.insert(target.to_string()) {
                     if cfg.verbose {
@@ -539,6 +568,12 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                     continue;
                 }
                 if seen.insert(link.to_string()) {
+                    if let Some(why) = filtered(cfg, &link) {
+                        if cfg.verbose {
+                            eprintln!("skipped {link}: {why}");
+                        }
+                        continue;
+                    }
                     queue.push_back((link, depth + 1, 0));
                 }
             }
@@ -567,6 +602,30 @@ mod tests {
             ("c".to_string(), 5),
         ]);
         assert_eq!(sorted_words(&words), [("c", 5), ("a", 2), ("b", 2)]);
+    }
+
+    #[test]
+    fn exclude_and_allowed() {
+        let mut cfg = Config::new(Url::parse("http://x.test/").unwrap());
+        let url = |s: &str| Url::parse(&format!("http://x.test{s}")).unwrap();
+        assert_eq!(filtered(&cfg, &url("/any")), None);
+
+        // --exclude matches the path and query exactly
+        cfg.exclude = HashSet::from(["/logout".to_string(), "/search?q=1".to_string()]);
+        assert!(filtered(&cfg, &url("/logout")).is_some());
+        assert!(filtered(&cfg, &url("/search?q=1")).is_some());
+        assert_eq!(filtered(&cfg, &url("/search?q=2")), None);
+        assert_eq!(filtered(&cfg, &url("/logout/now")), None);
+
+        // --allowed is a regex searched for in the path, without the query
+        cfg.allowed = Some(Regex::new("^/blog/").unwrap());
+        assert_eq!(filtered(&cfg, &url("/blog/post?id=1")), None);
+        assert_eq!(
+            filtered(&cfg, &url("/about?x=/blog/")),
+            Some("path doesn't match --allowed")
+        );
+        cfg.allowed = Some(Regex::new("post").unwrap());
+        assert_eq!(filtered(&cfg, &url("/blog/post")), None);
     }
 
     #[test]
