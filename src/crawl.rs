@@ -360,6 +360,21 @@ pub fn build_client(cfg: &Config) -> Result<reqwest::Client> {
     Ok(builder.build()?)
 }
 
+/// Shows a URL with its password, if it has one, replaced by `***`, so
+/// credentials given in the start URL are never printed.
+pub struct Shown<'a>(pub &'a Url);
+
+impl std::fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.0.password().is_none() {
+            return self.0.fmt(f);
+        }
+        let mut url = self.0.clone();
+        let _ = url.set_password(Some("***"));
+        url.fmt(f)
+    }
+}
+
 fn host_key(url: &Url) -> String {
     url.host_str().unwrap_or_default().to_ascii_lowercase()
 }
@@ -468,14 +483,18 @@ async fn robots_from_response(
         Ok(resp) if resp.status().is_server_error() => {
             eprintln!(
                 "warning: {robots_url} returned {}, treating site as disallowed",
-                resp.status()
+                resp.status(),
+                robots_url = Shown(robots_url)
             );
             Robots::disallow_all()
         }
         Ok(_) => Robots::allow_all(),
         Err(e) => {
             let e = anyhow::Error::from(e);
-            eprintln!("warning: could not fetch {robots_url}, treating site as disallowed: {e:#}");
+            eprintln!(
+                "warning: could not fetch {robots_url}, treating site as disallowed: {e:#}",
+                robots_url = Shown(robots_url)
+            );
             Robots::disallow_all()
         }
     }
@@ -578,7 +597,7 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
     start.set_fragment(None);
     if let Some(why) = filtered(cfg, &start) {
         // Nothing is fetched, so always say why.
-        eprintln!("skipped {start}: {why}");
+        eprintln!("skipped {start}: {why}", start = Shown(&start));
         return Ok(());
     }
     let mut hosts: HashSet<String> = HashSet::from([host_key(&start)]);
@@ -617,12 +636,18 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 }
                 if !robots[&key].allowed(&robots_path(&url)) {
                     // Always say why the start page was skipped.
-                    cfg.skipped(depth, format_args!("robots.txt disallows {url}"));
+                    cfg.skipped(
+                        depth,
+                        format_args!("robots.txt disallows {url}", url = Shown(&url)),
+                    );
                     continue;
                 }
             }
             if cfg.verbose {
-                cfg.progress(format_args!("fetching {url} (depth {depth})"));
+                cfg.progress(format_args!(
+                    "fetching {url} (depth {depth})",
+                    url = Shown(&url)
+                ));
             }
             started += 1;
             level = depth;
@@ -648,7 +673,7 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 // A redirect isn't a page, so it doesn't count towards --max-pages.
                 started -= 1;
                 if hops >= MAX_REDIRECTS {
-                    eprintln!("error: {url}: too many redirects");
+                    eprintln!("error: {url}: too many redirects", url = Shown(&url));
                     continue;
                 }
                 // Follow a redirect on the start page (e.g. to www.) without treating it as offsite.
@@ -657,7 +682,9 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 } else if !cfg.offsite && !hosts.contains(&host_key(&target)) {
                     if cfg.verbose {
                         cfg.progress(format_args!(
-                            "skipped {url}: redirected offsite to {target}"
+                            "skipped {url}: redirected offsite to {target}",
+                            url = Shown(&url),
+                            target = Shown(&target)
                         ));
                     }
                     continue;
@@ -666,19 +693,31 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 if let Some(why) = filtered(cfg, &target) {
                     cfg.skipped(
                         depth,
-                        format_args!("skipped {url}: redirected to {target}, {why}"),
+                        format_args!(
+                            "skipped {url}: redirected to {target}, {why}",
+                            url = Shown(&url),
+                            target = Shown(&target)
+                        ),
                     );
                     continue;
                 }
                 if seen.insert(target.to_string()) {
                     if cfg.verbose {
-                        cfg.progress(format_args!("{url} redirected to {target}"));
+                        cfg.progress(format_args!(
+                            "{url} redirected to {target}",
+                            url = Shown(&url),
+                            target = Shown(&target)
+                        ));
                     }
                     queue.push_front((target, depth, hops + 1));
                 } else {
                     cfg.skipped(
                         depth,
-                        format_args!("skipped {url}: redirected to {target}, already seen"),
+                        format_args!(
+                            "skipped {url}: redirected to {target}, already seen",
+                            url = Shown(&url),
+                            target = Shown(&target)
+                        ),
                     );
                 }
                 continue;
@@ -688,36 +727,46 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                     if truncated {
                         cfg.progress(format_args!(
                             "{url}: only read the first {} bytes",
-                            meta::MAX_DOC_BYTES
+                            meta::MAX_DOC_BYTES,
+                            url = Shown(&url)
                         ));
                     }
-                    cfg.progress(format_args!("{url}: {} names in the metadata", names.len()));
+                    cfg.progress(format_args!(
+                        "{url}: {} names in the metadata",
+                        names.len(),
+                        url = Shown(&url)
+                    ));
                 }
                 result.documents += 1;
                 result.meta.extend(names);
                 continue;
             }
             Ok(Outcome::Skipped(why)) => {
-                cfg.skipped(depth, format_args!("skipped {url}: {why}"));
+                cfg.skipped(
+                    depth,
+                    format_args!("skipped {url}: {why}", url = Shown(&url)),
+                );
                 continue;
             }
             Err(e) => {
                 // {:#} includes the cause, e.g. "Connection refused".
-                eprintln!("error: {url}: {e:#}");
+                eprintln!("error: {url}: {e:#}", url = Shown(&url));
                 continue;
             }
         };
 
         if page.truncated && cfg.verbose {
             cfg.progress(format_args!(
-                "{url}: only read the first {MAX_PAGE_BYTES} bytes"
+                "{url}: only read the first {MAX_PAGE_BYTES} bytes",
+                url = Shown(&url)
             ));
         }
         // The same page under two URLs (e.g. / and /index.html) is only counted once.
         if !bodies.insert(page.body_hash) {
             if cfg.verbose {
                 cfg.progress(format_args!(
-                    "skipped {url}: same content as an earlier page"
+                    "skipped {url}: same content as an earlier page",
+                    url = Shown(&url)
                 ));
             }
             continue;
@@ -736,14 +785,20 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
             for link in page.links {
                 if !cfg.offsite && !hosts.contains(&host_key(&link)) {
                     if cfg.verbose && offsite_seen.insert(link.to_string()) {
-                        cfg.progress(format_args!("skipped {link}: offsite link"));
+                        cfg.progress(format_args!(
+                            "skipped {link}: offsite link",
+                            link = Shown(&link)
+                        ));
                     }
                     continue;
                 }
                 if seen.insert(link.to_string()) {
                     if let Some(why) = filtered(cfg, &link) {
                         if cfg.verbose {
-                            cfg.progress(format_args!("skipped {link}: {why}"));
+                            cfg.progress(format_args!(
+                                "skipped {link}: {why}",
+                                link = Shown(&link)
+                            ));
                         }
                         continue;
                     }
@@ -799,6 +854,16 @@ mod tests {
         );
         cfg.allowed = Some(Regex::new("post").unwrap());
         assert_eq!(filtered(&cfg, &url("/blog/post")), None);
+    }
+
+    #[test]
+    fn shown_masks_the_password() {
+        let url = Url::parse("http://bob:p%40ss@x.test:8080/a?b=1").unwrap();
+        assert_eq!(Shown(&url).to_string(), "http://bob:***@x.test:8080/a?b=1");
+        let url = Url::parse("http://bob@x.test/").unwrap();
+        assert_eq!(Shown(&url).to_string(), "http://bob@x.test/");
+        let url = Url::parse("https://x.test/").unwrap();
+        assert_eq!(Shown(&url).to_string(), "https://x.test/");
     }
 
     #[test]

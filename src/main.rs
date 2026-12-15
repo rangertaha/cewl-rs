@@ -140,7 +140,10 @@ async fn run() -> Result<()> {
             result.pages.len()
         );
     } else if !fetched {
-        bail!("no pages could be fetched from {}", cfg.start);
+        bail!(
+            "no pages could be fetched from {}",
+            crawl::Shown(&cfg.start)
+        );
     }
 
     if cfg.verbose {

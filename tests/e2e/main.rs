@@ -234,6 +234,49 @@ fn verbose_progress_comes_before_the_words() {
 }
 
 #[test]
+fn password_in_the_start_url_is_never_printed() {
+    let site = server::start();
+    let url = format!("http://bob:hunter2@127.0.0.1:{}/", site.port);
+    let masked = format!("http://bob:***@127.0.0.1:{}/", site.port);
+    for args in [
+        vec!["-v", "-d", "1", url.as_str()],
+        vec!["-v", "--json", "-d", "1", url.as_str()],
+    ] {
+        let out = run_full(&args);
+        assert!(out.status.success());
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!all.contains("hunter2"), "{all}");
+        assert!(
+            all.contains(&format!("fetching {masked} (depth 0)")),
+            "{all}"
+        );
+        assert!(
+            all.contains(&format!("fetching {masked}about.html")),
+            "{all}"
+        );
+    }
+
+    // errors on stderr, without -v
+    let missing = format!("{url}missing.html");
+    let refused = "http://bob:hunter2@127.0.0.1:9/";
+    for args in [
+        vec!["--ignore-robots", missing.as_str()],
+        vec![refused],
+        vec!["--allowed", "^/x", url.as_str()],
+    ] {
+        let out = run_full(&args);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("hunter2"), "{stderr}");
+        assert!(stderr.contains("bob:***@127.0.0.1"), "{stderr}");
+    }
+}
+
+#[test]
 fn verbose_group_summary_goes_to_stdout() {
     let site = server::start();
     let words = scratch(&format!("verbose-groups-{}.txt", site.port));
