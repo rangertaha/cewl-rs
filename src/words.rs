@@ -40,12 +40,10 @@ impl WordOptions {
 
 /// A word: a run of letters (with their combining marks) and digits, as in
 /// CeWL, which turns everything else into spaces. So Chinese or Japanese text
-/// between spaces and punctuation stays one word. Apostrophes inside a word
-/// are kept.
-static WORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\p{Alphabetic}\p{M}\p{Nd}]+(?:['\x{2019}][\p{Alphabetic}\p{M}\p{Nd}]+)*")
-        .expect("word regex is valid")
-});
+/// between spaces and punctuation stays one word, and "don't" is two words,
+/// "don" and "t".
+static WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{Alphabetic}\p{M}\p{Nd}]+").expect("word regex is valid"));
 
 /// Splits text into words, like CeWL: runs of letters and digits. Words with
 /// digits are dropped unless [`WordOptions::with_numbers`] is set.
@@ -277,8 +275,20 @@ mod tests {
     }
 
     #[test]
-    fn keeps_inner_apostrophes() {
-        assert_eq!(tokenize("don't 'quoted'", &opts()), ["don't", "quoted"]);
+    fn splits_at_apostrophes() {
+        // as in CeWL
+        let o = WordOptions {
+            min_len: 1,
+            ..opts()
+        };
+        assert_eq!(
+            tokenize("don't Robin\u{2019}s 'quoted'", &o),
+            ["don", "t", "Robin", "s", "quoted"]
+        );
+        assert_eq!(
+            groups(&["it's here".to_string()], 2, &opts()),
+            ["it s", "s here"]
+        );
     }
 
     #[test]
