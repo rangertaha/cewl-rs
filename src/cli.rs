@@ -556,6 +556,37 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_auth_errors_name_what_is_missing() {
+        for (args, msg) in [
+            (&["--auth-type", "basic"][..], "--auth-user"),
+            (
+                &["--auth-type", "digest", "--auth-user", "a"],
+                "--auth-pass",
+            ),
+            (&["--auth_user", "a", "--auth_pass", "p"], "--auth-type"),
+            (
+                &[
+                    "--auth-type",
+                    "ntlm",
+                    "--auth-user",
+                    "a",
+                    "--auth-pass",
+                    "p",
+                ],
+                "digest",
+            ),
+        ] {
+            let mut argv = vec!["cewl-rs"];
+            argv.extend_from_slice(args);
+            argv.push("http://127.0.0.1/");
+            let err = Args::try_parse_from(&argv).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{args:?}");
+            let text = err.to_string();
+            assert!(text.contains(msg), "{args:?}: {text}");
+        }
+    }
+
+    #[test]
     fn auth_options() {
         let cfg = |args: &[&str]| Args::try_parse_from(args).unwrap().to_config().unwrap();
         assert!(cfg(&["cewl-rs", "http://127.0.0.1/"]).auth.is_none());

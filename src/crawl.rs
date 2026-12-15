@@ -371,8 +371,8 @@ fn redirect_target(resp: &reqwest::Response) -> Option<Url> {
     matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
-/// Why a link or redirect is skipped by `--exclude` or `--allowed`, if it is.
-/// The start URL is always fetched.
+/// Why a URL is skipped by `--exclude` or `--allowed`, if it is. Like CeWL,
+/// this applies to the start URL as well as to links and redirects.
 fn filtered(cfg: &Config, url: &Url) -> Option<&'static str> {
     if cfg.exclude.contains(&robots_path(url)) {
         return Some("excluded by --exclude");
@@ -550,6 +550,11 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
     // Links are compared without their fragment, so the start URL is too.
     let mut start = cfg.start.clone();
     start.set_fragment(None);
+    if let Some(why) = filtered(cfg, &start) {
+        // Nothing is fetched, so always say why.
+        eprintln!("skipped {start}: {why}");
+        return Ok(());
+    }
     let mut hosts: HashSet<String> = HashSet::from([host_key(&start)]);
     let mut seen: HashSet<String> = HashSet::from([start.to_string()]);
     // (url, depth, redirects followed to get here)
