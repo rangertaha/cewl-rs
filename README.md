@@ -4,6 +4,8 @@
 
 A Rust rewrite of cewl. Crawls a website and builds a wordlist from its text.
 
+![cewl-rs crawling the fixture site: word counts, the crawl log, emails and filters](docs/images/demo.gif)
+
 Only crawl sites you own or have permission to test.
 
 * Breadth first crawl with depth and page limits, same site (scheme, host and port) by default

@@ -18,3 +18,4 @@ img { max-width: 100%; }
 .pair { display: flex; gap: 8px; flex-wrap: wrap; }
 .pair img { flex: 1 1 360px; min-width: 0; }
 a { color: #0b5cad; }
+video { display: block; max-width: 100%; border-radius: 6px; margin: 16px 0 4px; }
