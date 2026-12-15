@@ -232,6 +232,7 @@ On the fixture site with `-d 2`:
 * Only in cewl: `old`, `address`, `archive` (from an HTML comment) and `Probat` (cewl keeps the letters of `Probat5`; cewl-rs drops words with digits unless `--with-numbers` is set).
 * cewl doesn't fetch robots.txt, so it crawls `/private/`. It also reads alt, title and meta text by default. cewl-rs does neither unless asked, which is why its default list has 65 words.
 * With `-a`, both tools found the same 10 names in 14 sample documents from a Kali install (8 PDF, 2 docx, 2 xls, 1 pptx, and a .doc that is really a text file), served on 127.0.0.1. cewl keeps spaces around a name (` XeTeX output ...`); cewl-rs trims them.
+* Both split words at anything that isn't a letter or digit, so Chinese or Japanese text between spaces and punctuation is one word. cewl also splits at a combining mark that isn't a letter (the virama in `हिन्दी`, or an accent typed as its own character); cewl-rs keeps it in the word.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
 
 The script also builds a 300 page site and crawls it with both tools. One run on my machine:
