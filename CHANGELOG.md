@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page that doesn't give its charset and isn't UTF-8 is read as windows-1252, as browsers do, so its accented words are kept
 - Words are runs of letters and digits, as in CeWL, so Chinese and Japanese text between spaces and punctuation is kept as one word instead of being split into single characters
 - A password in the start URL (`http://user:pass@host/`) is shown as `***` in `-v` lines and errors instead of in full
+- A link or redirect to another port or scheme on the same host is offsite, as in CeWL, so it's only followed with `-o`
 
 ## [0.1.0] - 2026-12-12
 

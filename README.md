@@ -6,7 +6,7 @@ A Rust rewrite of cewl. Crawls a website and builds a wordlist from its text.
 
 Only crawl sites you own or have permission to test.
 
-* Breadth first crawl with depth and page limits, same host by default
+* Breadth first crawl with depth and page limits, same site (scheme, host and port) by default
 * Honors robots.txt unless you pass `--ignore-robots`
 * Skips script, style and noscript text; can add alt, title and meta description text
 * Unicode word splitting (accents, Greek, Cyrillic and so on)
@@ -173,7 +173,7 @@ Other options:
 
 ```
 -d, --depth            links to follow from the start page (default 2)
--o, --offsite          follow links to other hosts
+-o, --offsite          follow links to other sites (another host, port or scheme)
 -m, --min-length       minimum word length (default 3)
 -x, --max-length       maximum word length
     --with-numbers     keep words that contain digits
@@ -202,7 +202,7 @@ Other options:
     --man              print the man page
 ```
 
-Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
+Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host or port reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
 
 `--exclude` and `--allowed` work like CeWL's. Each line of the `--exclude` file is a path, with the query if there is one (`/logout`, `/search?q=1`), and links to exactly that path aren't followed. `--allowed` is a regex searched for in a link's path, so `--allowed '^/blog/'` stays under `/blog/`. Both also apply to redirects and, as in CeWL, to the start URL: if it is filtered out nothing is fetched, so `--allowed` has to match the start path too (`--allowed '^/$|^/blog/'`).
 

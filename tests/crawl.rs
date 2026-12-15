@@ -747,6 +747,68 @@ async fn credentials_stay_on_the_start_host() {
     }
 }
 
+#[tokio::test]
+async fn another_port_on_the_same_host_is_offsite() {
+    // as in CeWL, which compares the scheme, host and port
+    let (other_port, other_log) = start_header_logger("127.0.0.1", None).await;
+    let other = format!("http://127.0.0.1:{other_port}");
+    let (port, _) = start_header_logger("127.0.0.1", Some(other.clone())).await;
+    let start = format!("http://127.0.0.1:{port}/page");
+
+    let mut cfg = Config::new(Url::parse(&start).unwrap());
+    cfg.headers = vec!["Authorization: Bearer secret".into()];
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "startword") && !has(&r, "otherword"));
+    assert!(other_log.lock().unwrap().is_empty());
+
+    // with -o it's followed, without the start host's credentials
+    cfg.offsite = true;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "otherword"));
+    let other_log = other_log.lock().unwrap();
+    assert!(!other_log.is_empty());
+    assert!(
+        other_log.iter().all(|l| !l.contains("secret")),
+        "{other_log:?}"
+    );
+}
+
+#[test]
+fn another_scheme_on_the_same_host_is_offsite() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Router::new().fallback(get(move || async move {
+        Html(format!(
+            r#"<p>startword</p><a href="https://127.0.0.1:{port}/secure">x</a>"#
+        ))
+    }));
+    rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let out = command()
+        .args([
+            "-v",
+            "--ignore-robots",
+            &format!("http://127.0.0.1:{port}/"),
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(
+        stdout.contains(&format!(
+            "skipped https://127.0.0.1:{port}/secure: offsite link"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 const AUTH_NONCE: &str = "7b2f0c9e4d1a";
 /// A digest challenge with a lowercase scheme name, which is allowed.
 const DIGEST_CHALLENGE: &str =

@@ -25,7 +25,7 @@ pub struct Args {
     #[arg(short, long, default_value_t = 2)]
     pub depth: usize,
 
-    /// Follow links to other hosts
+    /// Follow links to other sites (another host, port or scheme)
     #[arg(short = 'o', long)]
     pub offsite: bool,
 
