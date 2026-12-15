@@ -64,6 +64,18 @@ pub struct Args {
     #[arg(long, value_name = "FILE")]
     pub email_file: Option<PathBuf>,
 
+    /// Read author names from the metadata of linked PDF and Office documents
+    #[arg(short = 'a', long)]
+    pub meta: bool,
+
+    /// Write the document metadata to this file instead of stdout (implies -a)
+    #[arg(long = "meta-file", visible_alias = "meta_file", value_name = "FILE")]
+    pub meta_file: Option<PathBuf>,
+
+    /// Accepted for CeWL's --meta-temp-dir and ignored, documents are read in memory
+    #[arg(long = "meta-temp-dir", value_name = "DIR", hide = true)]
+    pub meta_temp_dir: Option<PathBuf>,
+
     /// Write the wordlist to this file
     #[arg(short, long, value_name = "FILE")]
     pub output: Option<PathBuf>,
@@ -240,6 +252,7 @@ impl Args {
             with_numbers: self.with_numbers,
         };
         cfg.groups = self.groups.unwrap_or(0);
+        cfg.meta = self.meta || self.meta_file.is_some();
         cfg.user_agent = self.user_agent.clone();
         cfg.headers = self.headers.clone();
         if let (Some(kind), Some(user), Some(pass)) =
@@ -372,6 +385,17 @@ mod tests {
             let err = Args::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
         }
+    }
+
+    #[test]
+    fn meta_options() {
+        let cfg = |args: &[&str]| Args::try_parse_from(args).unwrap().to_config().unwrap();
+        assert!(!cfg(&["cewl-rs", "http://127.0.0.1/"]).meta);
+        assert!(cfg(&["cewl-rs", "-a", "http://127.0.0.1/"]).meta);
+        assert!(cfg(&["cewl-rs", "--meta", "http://127.0.0.1/"]).meta);
+        // CeWL's spellings; --meta_file implies -a, --meta-temp-dir is ignored
+        assert!(cfg(&["cewl-rs", "--meta_file", "m.txt", "http://127.0.0.1/"]).meta);
+        assert!(!cfg(&["cewl-rs", "--meta-temp-dir", "/nope", "http://127.0.0.1/"]).meta);
     }
 
     #[test]

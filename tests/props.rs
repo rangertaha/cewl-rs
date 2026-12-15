@@ -1,10 +1,11 @@
 //! Property tests for word splitting, email extraction, charset detection,
-//! link extraction and robots.txt matching.
+//! link extraction, robots.txt matching and document metadata.
 
 use std::collections::HashMap;
 
 use cewl_rs::crawl::sorted_words;
 use cewl_rs::extract::{decode_html, find_emails, parse_html};
+use cewl_rs::meta;
 use cewl_rs::robots::Robots;
 use cewl_rs::words::{WordOptions, tokenize};
 use proptest::prelude::*;
@@ -420,4 +421,86 @@ proptest! {
             prop_assert_eq!(want[w].to_string(), c);
         }
     }
+}
+
+/// Valid documents of each kind -a reads, to corrupt.
+fn documents() -> Vec<Vec<u8>> {
+    use std::io::Write;
+    let pdf = b"%PDF-1.4\n1 0 obj << /Author (A \\(b\\) \\101) /Creator <FEFF0041> >> endobj\n\
+        <dc:creator><rdf:Seq><rdf:li>X &amp; Y</rdf:li></rdf:Seq></dc:creator>\n\
+        trailer << /Info 1 0 R >>"
+        .to_vec();
+
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("docProps/core.xml", opts).unwrap();
+    zip.write_all(b"<cp:coreProperties><dc:creator>Zed</dc:creator></cp:coreProperties>")
+        .unwrap();
+    let docx = zip.finish().unwrap().into_inner();
+
+    let mut cfb = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
+    let mut summary = vec![0xFE, 0xFF, 0, 0, 0, 0, 0, 0];
+    summary.extend_from_slice(&[0; 20]);
+    summary.extend_from_slice(&[0; 16]);
+    summary.extend_from_slice(&48u32.to_le_bytes());
+    summary.extend_from_slice(&[64, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 16, 0, 0, 0]);
+    summary.extend_from_slice(&[0x1E, 0, 0, 0, 4, 0, 0, 0, b'O', b'l', b'e', 0]);
+    cfb.create_stream("\u{5}SummaryInformation")
+        .unwrap()
+        .write_all(&summary)
+        .unwrap();
+    cfb.flush().unwrap();
+    let doc = cfb.into_inner().into_inner();
+    vec![pdf, docx, doc]
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Any bytes, also after each format's magic number, give a list of
+    /// names without panicking.
+    #[test]
+    fn meta_never_panics_on_random_bytes(
+        magic in prop::sample::select(vec![
+            &b""[..],
+            b"%PDF",
+            b"PK\x03\x04",
+            &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
+        ]),
+        body in prop::collection::vec(any::<u8>(), 0..2048),
+    ) {
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&body);
+        for name in meta::extract(&bytes) {
+            prop_assert!(!name.is_empty());
+        }
+    }
+
+    /// Real documents with bytes overwritten or cut short don't panic either.
+    #[test]
+    fn meta_never_panics_on_corrupted_documents(
+        which in 0usize..3,
+        edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..16),
+        cut in any::<prop::sample::Index>(),
+        truncate in any::<bool>(),
+    ) {
+        let mut bytes = documents().swap_remove(which);
+        for (at, b) in edits {
+            let i = at.index(bytes.len());
+            bytes[i] = b;
+        }
+        if truncate {
+            bytes.truncate(cut.index(bytes.len() + 1));
+        }
+        let _ = meta::extract(&bytes);
+    }
+}
+
+#[test]
+fn meta_fixtures_parse_uncorrupted() {
+    let names: Vec<Vec<String>> = documents().iter().map(|d| meta::extract(d)).collect();
+    assert_eq!(names[0], ["A (b) A", "A", "X & Y"]);
+    assert_eq!(names[1], ["Zed"]);
+    assert_eq!(names[2], ["Ole"]);
 }

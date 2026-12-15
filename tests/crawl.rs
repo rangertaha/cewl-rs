@@ -1732,3 +1732,232 @@ async fn cli_output_to_dev_stdout_works_with_a_pipe() {
     );
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("About\n"));
 }
+
+/// A tiny PDF with its author and creator in the info dictionary.
+fn pdf_fixture() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj\n<< /Title (Plan) /Author (Paula Pdf) /Creator (Writer 7) >>\nendobj\n\
+      trailer\n<< /Info 1 0 R >>\n%%EOF\n"
+        .to_vec()
+}
+
+/// A docx with only docProps/core.xml, which is all -a reads.
+fn docx_fixture() -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("docProps/core.xml", opts).unwrap();
+    zip.write_all(
+        br#"<cp:coreProperties xmlns:cp="c" xmlns:dc="d"><dc:creator>Dora Docx</dc:creator>
+            <cp:lastModifiedBy>Lee Lastsaved</cp:lastModifiedBy></cp:coreProperties>"#,
+    )
+    .unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+/// An Office 97 file holding a SummaryInformation stream with an author.
+fn doc_fixture() -> Vec<u8> {
+    use std::io::Write;
+    // one section: the code page (1252) and PIDSI_AUTHOR as a VT_LPSTR
+    let name = b"Olga Ole\0\0\0\0";
+    let mut section = Vec::new();
+    section.extend_from_slice(&(8 + 16 + 8 + 8 + name.len() as u32).to_le_bytes());
+    section.extend_from_slice(&2u32.to_le_bytes());
+    for (id, offset) in [(1u32, 24u32), (4, 32)] {
+        section.extend_from_slice(&id.to_le_bytes());
+        section.extend_from_slice(&offset.to_le_bytes());
+    }
+    section.extend_from_slice(&2u32.to_le_bytes());
+    section.extend_from_slice(&1252u32.to_le_bytes());
+    section.extend_from_slice(&0x1Eu32.to_le_bytes());
+    section.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    section.extend_from_slice(name);
+    let mut stream = vec![0xFE, 0xFF, 0, 0, 0, 0, 0, 0];
+    stream.extend_from_slice(&[0; 16]);
+    stream.extend_from_slice(&1u32.to_le_bytes());
+    stream.extend_from_slice(&[0; 16]);
+    stream.extend_from_slice(&48u32.to_le_bytes());
+    stream.extend_from_slice(&section);
+
+    let mut cfb = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
+    cfb.create_stream("\u{5}SummaryInformation")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    cfb.flush().unwrap();
+    cfb.into_inner().into_inner()
+}
+
+/// A site linking to documents, for -a. Logs each path requested.
+async fn start_doc_server() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = log.clone();
+    let app = Router::new().fallback(get(move |req: Request| {
+        let seen = seen.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            seen.lock().unwrap().push(path.clone());
+            let doc = |ct: &'static str, body: Vec<u8>| ([(header::CONTENT_TYPE, ct)], body);
+            match path.as_str() {
+                "/robots.txt" => "User-agent: *\nDisallow: /private/\n".into_response(),
+                "/" => Html(format!(
+                    r#"<p>Documents page</p>
+                    <a href="/files/plan.pdf">plan</a>
+                    <a href="/files/notes.docx">notes</a>
+                    <a href="/files/old.doc">old</a>
+                    <a href="/download?id=7">by type</a>
+                    <a href="/files/broken.pdf">broken</a>
+                    <a href="/private/secret.pdf">secret</a>
+                    <a href="http://localhost:{port}/files/away.pdf">away</a>"#
+                ))
+                .into_response(),
+                "/files/plan.pdf" => doc("application/octet-stream", pdf_fixture()).into_response(),
+                "/files/notes.docx" => doc(
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    docx_fixture(),
+                )
+                .into_response(),
+                "/files/old.doc" => doc("application/msword", doc_fixture()).into_response(),
+                "/download" => doc(
+                    "application/pdf",
+                    b"%PDF-1.4 << /Author (Typed Author) >>".to_vec(),
+                )
+                .into_response(),
+                "/files/broken.pdf" => {
+                    doc("application/pdf", b"%PDF-1.4 (((".to_vec()).into_response()
+                }
+                "/private/secret.pdf" | "/files/away.pdf" => doc(
+                    "application/pdf",
+                    b"%PDF-1.4 << /Author (Never Seen) >>".to_vec(),
+                )
+                .into_response(),
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (port, log)
+}
+
+fn doc_config(port: u16) -> Config {
+    let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    cfg.meta = true;
+    cfg
+}
+
+#[tokio::test]
+async fn meta_from_linked_documents() {
+    let (port, log) = start_doc_server().await;
+    let r = crawl(&doc_config(port)).await.unwrap();
+    let names: Vec<_> = r.meta.iter().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "Dora Docx",
+            "Lee Lastsaved",
+            "Olga Ole",
+            "Paula Pdf",
+            "Typed Author",
+            "Writer 7"
+        ]
+    );
+    // the broken PDF is read too, it just has nothing in it
+    assert_eq!(r.documents, 5);
+    // documents aren't pages, and their text isn't added to the words
+    assert_eq!(r.pages.len(), 1);
+    assert!(!r.words.keys().any(|w| w.contains("Paula")));
+    // robots.txt and the offsite rule apply to document links too
+    let log = log.lock().unwrap();
+    assert!(
+        !log.iter()
+            .any(|p| p.contains("secret") || p.contains("away"))
+    );
+}
+
+#[tokio::test]
+async fn documents_are_skipped_without_meta() {
+    let (port, _) = start_doc_server().await;
+    let mut cfg = doc_config(port);
+    cfg.meta = false;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(r.meta.is_empty());
+    assert_eq!(r.documents, 0);
+    assert_eq!(r.pages.len(), 1);
+}
+
+#[tokio::test]
+async fn path_filters_apply_to_documents() {
+    let (port, log) = start_doc_server().await;
+    let mut cfg = doc_config(port);
+    cfg.exclude = std::collections::HashSet::from(["/files/notes.docx".to_string()]);
+    cfg.allowed = Some(regex::Regex::new("^/files/|^/$").unwrap());
+    let r = crawl(&cfg).await.unwrap();
+    assert!(!r.meta.contains("Dora Docx"));
+    assert!(!r.meta.contains("Typed Author"));
+    assert!(r.meta.contains("Paula Pdf"));
+    let log = log.lock().unwrap();
+    assert!(
+        !log.iter()
+            .any(|p| p == "/files/notes.docx" || p == "/download")
+    );
+}
+
+#[tokio::test]
+async fn meta_on_the_command_line() {
+    let (port, _) = start_doc_server().await;
+    let url = format!("http://127.0.0.1:{port}/");
+
+    // after the words, under a header, as CeWL lists it
+    let out = tokio::task::spawn_blocking({
+        let url = url.clone();
+        move || command().args(["-a", "-d", "1", &url]).output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.ends_with(
+            "\nMeta data found:\nDora Docx\nLee Lastsaved\nOlga Ole\nPaula Pdf\nTyped Author\nWriter 7\n"
+        ),
+        "{stdout}"
+    );
+
+    // --meta_file (CeWL's spelling) implies -a and takes the list off stdout
+    let dir = std::env::temp_dir().join(format!("cewl-rs-meta-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("meta.txt");
+    let out = tokio::task::spawn_blocking({
+        let (url, file) = (url.clone(), file.clone());
+        move || {
+            command()
+                .args(["--meta_file", file.to_str().unwrap(), &url])
+                .output()
+                .unwrap()
+        }
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Meta data"));
+    let listed = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(listed.lines().count(), 6);
+    assert!(listed.starts_with("Dora Docx\n"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // in the JSON as "metadata"
+    let out = tokio::task::spawn_blocking(move || {
+        command().args(["-a", "--json", &url]).output().unwrap()
+    })
+    .await
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["metadata"].as_array().unwrap().len(), 6);
+    assert_eq!(v["pages"], 1);
+}

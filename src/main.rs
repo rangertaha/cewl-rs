@@ -125,10 +125,12 @@ async fn run() -> Result<()> {
     // the whole crawl.
     let words_file = args.output.as_deref().map(OutFile::open).transpose()?;
     let email_file = args.email_file.as_deref().map(OutFile::open).transpose()?;
+    let meta_file = args.meta_file.as_deref().map(OutFile::open).transpose()?;
     let stop = watch_signals();
     let result = crawl::crawl_until(&cfg, stop).await?;
+    let fetched = !result.pages.is_empty() || result.documents > 0;
     if result.interrupted {
-        if result.pages.is_empty() {
+        if !fetched {
             // Nothing to write; any existing -o file is left alone.
             eprintln!("interrupted before any page was fetched");
             return Ok(());
@@ -137,7 +139,7 @@ async fn run() -> Result<()> {
             "interrupted, writing the words from the {} pages fetched so far",
             result.pages.len()
         );
-    } else if result.pages.is_empty() {
+    } else if !fetched {
         bail!("no pages could be fetched from {}", cfg.start);
     }
 
@@ -150,6 +152,13 @@ async fn run() -> Result<()> {
         );
         if cfg.groups > 0 {
             eprintln!("{} unique word groups", result.groups.len());
+        }
+        if cfg.meta {
+            eprintln!(
+                "{} documents, {} names in their metadata",
+                result.documents,
+                result.meta.len()
+            );
         }
     }
 
@@ -166,6 +175,7 @@ async fn run() -> Result<()> {
             &result,
             args.groups.is_some(),
             emails && args.email_file.is_none(),
+            cfg.meta && args.meta_file.is_none(),
         )?;
     } else {
         output::write_words(&mut out, &result, args.count)?;
@@ -173,22 +183,48 @@ async fn run() -> Result<()> {
     out.flush()?;
     drop(out);
 
-    if !emails {
-        return Ok(());
+    // The emails, then the metadata (-a), each to its own file, or after
+    // the words on stdout as CeWL lists them.
+    let header = !args.json && args.output.is_none();
+    if emails {
+        write_list(
+            email_file,
+            args.json,
+            header,
+            "Email addresses found:",
+            |mut w| output::write_emails(&mut w, &result),
+        )?;
     }
-    match email_file {
+    if cfg.meta {
+        write_list(meta_file, args.json, header, "Meta data found:", |mut w| {
+            output::write_meta(&mut w, &result)
+        })?;
+    }
+    Ok(())
+}
+
+/// Writes a list to its own file if one was given, else to stdout after a
+/// header line. With --json it's already in the JSON.
+fn write_list(
+    file: Option<OutFile>,
+    json: bool,
+    header: bool,
+    title: &str,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<()> {
+    match file {
         Some(f) => {
             let mut f = BufWriter::new(f.replace()?);
-            output::write_emails(&mut f, &result)?;
+            write(&mut f)?;
             f.flush()?;
         }
-        None if args.json => {}
+        None if json => {}
         None => {
             let mut stdout = io::stdout().lock();
-            if args.output.is_none() {
-                writeln!(stdout, "\nEmail addresses found:")?;
+            if header {
+                writeln!(stdout, "\n{title}")?;
             }
-            output::write_emails(&mut stdout, &result)?;
+            write(&mut stdout)?;
         }
     }
     Ok(())

@@ -54,6 +54,7 @@ make build</pre>
 -g, --groups         also list groups of N words next to each other
     --attrs          also read alt/title attributes and meta description/keywords
 -e, --email          extract email addresses
+-a, --meta           list author names from linked PDF and Office files
 -o, --output         write the wordlist to a file
     --json           JSON output
     --ignore-robots  don't fetch or follow robots.txt
@@ -74,6 +75,7 @@ make build</pre>
 <li>cewl found 81 unique words. cewl-rs with <code>--ignore-robots --attrs</code> found 77, and all 77 are in cewl's list.</li>
 <li>Only in cewl: <code>old</code>, <code>address</code>, <code>archive</code> (from an HTML comment) and <code>Probat</code> (from <code>Probat5</code>; cewl-rs drops words with digits unless <code>--with-numbers</code> is set).</li>
 <li>cewl doesn't fetch robots.txt and reads alt, title and meta text by default. cewl-rs does neither unless asked, so its default list has 65 words.</li>
+<li>With <code>-a</code>, both tools found the same 10 names in the metadata of 14 sample PDF, docx, xls and pptx files.</li>
 <li>cewl counts <code>/</code>, <code>/index.html</code> and <code>/blog/../index.html</code> as three pages. cewl-rs counts pages with the same content once, so its counts are lower.</li>
 <li>In cewl <code>-o</code> means offsite; in cewl-rs it is the output file.</li>
 </ul>
