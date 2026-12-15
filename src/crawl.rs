@@ -592,8 +592,20 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
     // Offsite links already reported by -v.
     let mut offsite_seen: HashSet<String> = HashSet::new();
 
+    // The depth of the pages being fetched. A page is only started once all
+    // pages less deep are done, so every link gets the depth of the
+    // shallowest page it's on, and of two pages with the same content the
+    // one whose links are followed is the shallower, however long each takes.
+    let mut level = 0usize;
+
     loop {
         while inflight.len() < concurrency && cfg.max_pages.is_none_or(|m| started < m) {
+            if queue
+                .front()
+                .is_some_and(|&(_, depth, _)| !inflight.is_empty() && depth > level)
+            {
+                break;
+            }
             let Some((url, depth, hops)) = queue.pop_front() else {
                 break;
             };
@@ -613,6 +625,7 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 cfg.progress(format_args!("fetching {url} (depth {depth})"));
             }
             started += 1;
+            level = depth;
             let task = fetch_page(
                 http.clone(),
                 throttle.clone(),
