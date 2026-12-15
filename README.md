@@ -21,11 +21,11 @@ Only crawl sites you own or have permission to test.
 
 ## Installation
 
-Debian/Ubuntu and Fedora/RHEL packages are attached to each [release](https://github.com/rangertaha/cewl-rs/releases), along with a static Linux binary (x86_64 musl).
+Debian/Ubuntu and Fedora/RHEL packages and a tarball are attached to each [release](https://github.com/rangertaha/cewl-rs/releases), for x86_64 and aarch64. All of them hold a static binary, so they install on any distribution release.
 
 ```bash
-sudo dpkg -i cewl-rs_0.1.0-1_amd64.deb
-sudo rpm -i cewl-rs-0.1.0-1.x86_64.rpm
+sudo dpkg -i cewl-rs_0.1.0-1_amd64.deb      # or _arm64.deb
+sudo rpm -i cewl-rs-0.1.0-1.x86_64.rpm      # or .aarch64.rpm
 ```
 
 The packages install the man page and bash, zsh and fish completions.

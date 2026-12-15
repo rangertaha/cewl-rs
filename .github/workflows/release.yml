@@ -64,6 +64,9 @@ jobs:
           name: coverage
           path: coverage/coverage.json
 
+  # The .deb and .rpm hold the static musl binary, so they install on any
+  # glibc version. Native runners, so the binary can generate its own man
+  # page and completions for the packages.
   packages:
     needs: check
     strategy:
@@ -74,59 +77,45 @@ jobs:
           - arch: aarch64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+      # ring compiles C; use musl-gcc for the musl target on both runners.
+      TARGET_CC: musl-gcc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.arch }}
+          key: ${{ matrix.arch }}-musl
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deb,cargo-generate-rpm
-      - run: make deb rpm
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Static binary, .deb and .rpm
+        run: make deb rpm TARGET="$TARGET"
+      - name: Make tarball
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)
+          name="cewl-rs-${version}-${TARGET}"
+          mkdir -p "dist/$name/completions"
+          cp "target/$TARGET/release/cewl-rs" README.md LICENSE CHANGELOG.md "dist/$name/"
+          cp target/assets/cewl-rs.1 "dist/$name/"
+          cp target/assets/cewl-rs.bash target/assets/_cewl-rs target/assets/cewl-rs.fish "dist/$name/completions/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          cp "target/$TARGET"/debian/*.deb "target/$TARGET"/generate-rpm/*.rpm dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.arch }}
           path: |
-            target/debian/*.deb
-            target/generate-rpm/*.rpm
-
-  musl:
-    needs: check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          targets: x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: musl
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Build static binary
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl
-      - name: Make tarball
-        run: |
-          version=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)
-          name="cewl-rs-${version}-x86_64-unknown-linux-musl"
-          bin=target/x86_64-unknown-linux-musl/release/cewl-rs
-          mkdir -p "dist/$name/completions"
-          cp "$bin" README.md LICENSE CHANGELOG.md "dist/$name/"
-          "$bin" --man > "dist/$name/cewl-rs.1"
-          "$bin" --completions bash > "dist/$name/completions/cewl-rs.bash"
-          "$bin" --completions zsh > "dist/$name/completions/_cewl-rs"
-          "$bin" --completions fish > "dist/$name/completions/cewl-rs.fish"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packages-musl
-          path: dist/*.tar.gz
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
 
   release:
-    needs: [packages, musl]
+    needs: packages
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -173,23 +162,25 @@ jobs:
       id-token: write
     uses: ./.github/workflows/pages.yml
 
-  # Skipped while the repository is private or has no CARGO_REGISTRY_TOKEN secret.
+  # crates.io trusted publishing; skipped while the repository is private.
   publish:
     needs: release
     if: ${{ github.ref_type == 'tag' && !github.event.repository.private }}
     runs-on: ubuntu-latest
-    env:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/cewl-rs
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - name: No token
-        if: env.CARGO_REGISTRY_TOKEN == ''
-        run: echo "::notice::CARGO_REGISTRY_TOKEN is not set, not publishing to crates.io"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.CARGO_REGISTRY_TOKEN != ''
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        if: env.CARGO_REGISTRY_TOKEN != ''
         with:
           toolchain: stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
       - name: Publish to crates.io
-        if: env.CARGO_REGISTRY_TOKEN != ''
         run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

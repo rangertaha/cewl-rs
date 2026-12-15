@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pages with the same content under different URLs are counted once
 - Ctrl-C or SIGTERM stops the crawl and still writes the words found so far
 - Man page and shell completions (`--man`, `--completions`)
-- Debian and RPM packages and a static musl tarball
+- Debian and RPM packages and a tarball for x86_64 and aarch64, all with a static musl binary
 
 [Unreleased]: https://github.com/rangertaha/cewl-rs/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/rangertaha/cewl-rs/releases/tag/v0.1.0
