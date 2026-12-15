@@ -192,21 +192,22 @@ async fn run() -> Result<()> {
 
     // The emails, then the metadata (-a), each to its own file, or after
     // the words on stdout as CeWL lists them.
-    // A header separates a list from what was printed before it on stdout;
-    // with -n or -w the first list on stdout has nothing before it.
-    let words_on_stdout = !args.json && args.output.is_none() && !args.no_words;
+    // A header separates a list from what was printed before it on stdout:
+    // the -v progress or the words. With -n or -w and no -v, the first list
+    // on stdout has nothing before it.
+    let before = !args.json && (cfg.verbose || (args.output.is_none() && !args.no_words));
     let emails_on_stdout = !args.json && emails && args.email_file.is_none();
     if emails {
         write_list(
             email_file,
             args.json,
-            words_on_stdout,
+            before,
             "Email addresses found:",
             |mut w| output::write_emails(&mut w, &result),
         )?;
     }
     if cfg.meta {
-        let header = words_on_stdout || emails_on_stdout;
+        let header = before || emails_on_stdout;
         write_list(meta_file, args.json, header, "Meta data found:", |mut w| {
             output::write_meta(&mut w, &result)
         })?;
