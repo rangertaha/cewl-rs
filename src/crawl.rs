@@ -600,7 +600,9 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
         eprintln!("skipped {start}: {why}", start = Shown(&start));
         return Ok(());
     }
-    let mut hosts: HashSet<String> = HashSet::from([host_key(&start)]);
+    // The sites (scheme, host and port) that aren't offsite. As in CeWL, a
+    // link to another port or scheme on the same host is offsite.
+    let mut sites: HashSet<String> = HashSet::from([origin_key(&start)]);
     let mut seen: HashSet<String> = HashSet::from([start.to_string()]);
     // (url, depth, redirects followed to get here)
     let mut queue: VecDeque<(Url, usize, usize)> = VecDeque::from([(start, 0, 0)]);
@@ -676,10 +678,11 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                     eprintln!("error: {url}: too many redirects", url = Shown(&url));
                     continue;
                 }
-                // Follow a redirect on the start page (e.g. to www.) without treating it as offsite.
+                // Follow a redirect on the start page (e.g. to www. or https)
+                // without treating it as offsite.
                 if depth == 0 {
-                    hosts.insert(host_key(&target));
-                } else if !cfg.offsite && !hosts.contains(&host_key(&target)) {
+                    sites.insert(origin_key(&target));
+                } else if !cfg.offsite && !sites.contains(&origin_key(&target)) {
                     if cfg.verbose {
                         cfg.progress(format_args!(
                             "skipped {url}: redirected offsite to {target}",
@@ -783,7 +786,7 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
 
         if depth < cfg.depth {
             for link in page.links {
-                if !cfg.offsite && !hosts.contains(&host_key(&link)) {
+                if !cfg.offsite && !sites.contains(&origin_key(&link)) {
                     if cfg.verbose && offsite_seen.insert(link.to_string()) {
                         cfg.progress(format_args!(
                             "skipped {link}: offsite link",
