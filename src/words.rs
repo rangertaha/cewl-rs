@@ -6,6 +6,8 @@ pub struct WordOptions {
     pub max_len: Option<usize>,
     pub lowercase: bool,
     pub with_numbers: bool,
+    /// ä, ö, ü and ß become ae, oe, ue and ss (CeWL's --convert-umlauts).
+    pub convert_umlauts: bool,
 }
 
 impl Default for WordOptions {
@@ -15,6 +17,7 @@ impl Default for WordOptions {
             max_len: None,
             lowercase: false,
             with_numbers: false,
+            convert_umlauts: false,
         }
     }
 }
@@ -44,12 +47,19 @@ fn split<'a>(text: &'a str, opts: &'a WordOptions) -> impl Iterator<Item = Strin
         .flat_map(|token| token.split(|c: char| c.is_ascii_punctuation() && c != '\''))
         .map(|part| {
             let part = part.trim_matches(|c| c == '\'' || c == '\u{2019}');
-            // Lowercase first: it can change the length ("İ" becomes "i̇"),
-            // and the length limits apply to the word that is printed.
-            if opts.lowercase {
+            // Lowercase and convert first: both can change the length ("İ"
+            // becomes "i̇", "ä" "ae"), and the length limits apply to the word
+            // that is printed. Lowercasing comes first so that "ẞ" ends up as
+            // "ss", as in CeWL.
+            let word = if opts.lowercase {
                 part.to_lowercase()
             } else {
                 part.to_string()
+            };
+            if opts.convert_umlauts {
+                convert_umlauts(&word)
+            } else {
+                word
             }
         })
         .filter(|w| !w.is_empty())
@@ -79,6 +89,24 @@ pub fn groups(texts: &[String], size: usize, opts: &WordOptions) -> Vec<String> 
     words.windows(size).map(|w| w.join(" ")).collect()
 }
 
+/// Replaces ä, ö, ü and ß (and the capitals) with ae, oe, ue and ss.
+fn convert_umlauts(word: &str) -> String {
+    let mut out = String::with_capacity(word.len() + 4);
+    for c in word.chars() {
+        match c {
+            'ä' => out.push_str("ae"),
+            'ö' => out.push_str("oe"),
+            'ü' => out.push_str("ue"),
+            'Ä' => out.push_str("Ae"),
+            'Ö' => out.push_str("Oe"),
+            'Ü' => out.push_str("Ue"),
+            'ß' => out.push_str("ss"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +122,44 @@ mod tests {
             words,
             ["Hello", "world", "Visit", "example", "com", "today"]
         );
+    }
+
+    #[test]
+    fn convert_umlauts() {
+        let o = WordOptions {
+            convert_umlauts: true,
+            ..opts()
+        };
+        let words = tokenize("Größe straße für Mädchen Äpfel ÖL Übel café", &o);
+        assert_eq!(
+            words,
+            [
+                "Groesse", "strasse", "fuer", "Maedchen", "Aepfel", "OeL", "Uebel", "café"
+            ]
+        );
+        // off by default
+        assert_eq!(tokenize("Größe", &opts()), ["Größe"]);
+        // with --lowercase too
+        let lower = WordOptions {
+            lowercase: true,
+            ..o.clone()
+        };
+        assert_eq!(tokenize("ÜBER Öl", &lower), ["ueber", "oel"]);
+        // capital sharp s: only lowercasing turns it into ß
+        assert_eq!(tokenize("GROẞE", &lower), ["grosse"]);
+        assert_eq!(tokenize("GROẞE", &o), ["GROẞE"]);
+    }
+
+    #[test]
+    fn length_limits_apply_after_converting_umlauts() {
+        // as in CeWL: "über" (4) becomes "ueber" (5), "Größe" (5) "Groesse" (7)
+        let o = WordOptions {
+            convert_umlauts: true,
+            min_len: 5,
+            max_len: Some(5),
+            ..opts()
+        };
+        assert_eq!(tokenize("über Größe", &o), ["ueber"]);
     }
 
     #[test]
@@ -208,6 +274,17 @@ mod tests {
             ..opts()
         };
         assert_eq!(groups(&texts, 2, &o), ["room 101", "101 is", "is open"]);
+    }
+
+    #[test]
+    fn groups_convert_umlauts_too() {
+        // CeWL converts the text before it splits it into words and groups
+        let texts = ["Grüße aus Köln".to_string()];
+        let o = WordOptions {
+            convert_umlauts: true,
+            ..opts()
+        };
+        assert_eq!(groups(&texts, 2, &o), ["Gruesse aus", "aus Koeln"]);
     }
 
     #[test]

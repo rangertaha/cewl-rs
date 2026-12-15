@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basic and digest auth with `--auth-type`, `--auth-user` and `--auth-pass` (also CeWL's `--auth_type` spellings), only sent to the start host
 - `-a`/`--meta` lists the author names in the metadata of linked PDF and Office files (docx, xlsx, pptx and the 97-2003 doc, xls, ppt), like CeWL's `-a`, without exiftool. `--meta-file` (also `--meta_file`) writes them to a file, and `--json` has them in `metadata`
 - A start URL without a scheme gets `http://`, like CeWL
+- `--convert-umlauts` turns ä, ö, ü and ß (and the capitals) into ae, oe, ue and ss, like CeWL, in words and word groups
+- `-n`/`--no-words` leaves out the words and groups, like CeWL, e.g. to only collect emails or metadata
 
 ### Changed
 

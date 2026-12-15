@@ -94,6 +94,8 @@ wholesale@harbor-coffee.test
 
 Without `-w`, emails are printed after the words under an `Email addresses found:` line. Use `--email-file` to put them in their own file; it implies `-e`, and with `--json` the emails go to that file instead of the JSON.
 
+`-n` leaves out the words and `-g` groups, like CeWL's `-n`, so `cewl-rs -n -e URL` prints only the emails. A `-w` file is still emptied, and `--json` gets empty lists.
+
 `-a` also reads the linked PDF and Office files and lists the names in their metadata, like CeWL's `-a`. These are often the usernames of the people who wrote them:
 
 ```
@@ -174,6 +176,8 @@ Other options:
 -m, --min-length       minimum word length (default 3)
 -x, --max-length       maximum word length
     --with-numbers     keep words that contain digits
+    --convert-umlauts  turn ä, ö, ü and ß into ae, oe, ue and ss
+-n, --no-words         don't print the words or groups
 -g, --groups           also list groups of N words next to each other
     --attrs            also read alt/title attributes and meta description/keywords
 -a, --meta             list author names from linked PDF and Office files

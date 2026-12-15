@@ -127,7 +127,7 @@ async fn run() -> Result<()> {
     let email_file = args.email_file.as_deref().map(OutFile::open).transpose()?;
     let meta_file = args.meta_file.as_deref().map(OutFile::open).transpose()?;
     let stop = watch_signals();
-    let result = crawl::crawl_until(&cfg, stop).await?;
+    let mut result = crawl::crawl_until(&cfg, stop).await?;
     let fetched = !result.pages.is_empty() || result.documents > 0;
     if result.interrupted {
         if !fetched {
@@ -162,6 +162,13 @@ async fn run() -> Result<()> {
         }
     }
 
+    // -n: the -w file is still emptied, and JSON gets empty word and group
+    // lists. As in CeWL, -n leaves out the -g groups too.
+    if args.no_words {
+        result.words.clear();
+        result.groups.clear();
+    }
+
     let mut out: Box<dyn Write> = match words_file {
         Some(f) => Box::new(BufWriter::new(f.replace()?)),
         None => Box::new(BufWriter::new(io::stdout().lock())),
@@ -185,17 +192,21 @@ async fn run() -> Result<()> {
 
     // The emails, then the metadata (-a), each to its own file, or after
     // the words on stdout as CeWL lists them.
+    // A header separates a list from what was printed before it; with -n
+    // the first list on stdout has nothing before it.
     let header = !args.json && args.output.is_none();
+    let emails_on_stdout = emails && args.email_file.is_none();
     if emails {
         write_list(
             email_file,
             args.json,
-            header,
+            header && !args.no_words,
             "Email addresses found:",
             |mut w| output::write_emails(&mut w, &result),
         )?;
     }
     if cfg.meta {
+        let header = header && (!args.no_words || emails_on_stdout);
         write_list(meta_file, args.json, header, "Meta data found:", |mut w| {
             output::write_meta(&mut w, &result)
         })?;
