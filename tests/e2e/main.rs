@@ -169,23 +169,11 @@ fn emails_on_stdout_with_output_file() {
     );
 }
 
-#[test]
-fn verbose_progress_matches_readme() {
-    let site = server::start();
-    let out = run_full(&["-v", "-d", "2", &site.url]);
-    assert!(out.status.success());
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
-        expected("default.txt")
-    );
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    let u = &site.url;
-    let mut lines: Vec<&str> = stderr.lines().collect();
-    // the summary comes last; the order of the rest depends on timing
-    assert_eq!(lines.pop(), Some("5 pages, 65 unique words, 3 emails"));
-    lines.sort_unstable();
+/// The -v lines the README shows, in a stable order.
+fn verbose_lines(u: &str) -> Vec<String> {
     let mut want = vec![
         format!("fetching {u} (depth 0)"),
+        "skipped http://example.invalid/partner.html: offsite link".to_string(),
         format!("fetching {u}about.html (depth 1)"),
         format!("fetching {u}blog/index.html (depth 1)"),
         format!("fetching {u}contact.html (depth 1)"),
@@ -195,7 +183,66 @@ fn verbose_progress_matches_readme() {
         format!("skipped {u}index.html: same content as an earlier page"),
     ];
     want.sort_unstable();
-    assert_eq!(lines, want);
+    want
+}
+
+#[test]
+fn verbose_progress_matches_readme() {
+    // the README example: -v goes to stdout like CeWL's, the words to -w
+    let site = server::start();
+    let words = scratch(&format!("verbose-{}.txt", site.port));
+    let out = run_full(&["-v", "-d", "2", "-w", words.to_str().unwrap(), &site.url]);
+    assert!(out.status.success());
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&words).unwrap(),
+        expected("default.txt")
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    // the summary comes last; the order of the rest depends on timing
+    assert_eq!(lines.pop(), Some("5 pages, 65 unique words, 3 emails"));
+    lines.sort_unstable();
+    assert_eq!(lines, verbose_lines(&site.url));
+}
+
+#[test]
+fn verbose_progress_comes_before_the_words() {
+    let site = server::start();
+    let out = run(&["-v", "-d", "2", &site.url]);
+    // all progress first, then the summary, then the unchanged wordlist
+    let (progress, words) = out
+        .split_once("5 pages, 65 unique words, 3 emails\n")
+        .unwrap();
+    assert_eq!(words, expected("default.txt"));
+    let mut lines: Vec<&str> = progress.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, verbose_lines(&site.url));
+
+    // with --json, stdout stays JSON and progress goes to stderr
+    let out = run_full(&["-v", "--json", "-d", "2", &site.url]);
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["pages"], 5);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(&format!("fetching {} (depth 0)", site.url)));
+    assert!(stderr.ends_with("5 pages, 65 unique words, 3 emails\n"));
+}
+
+#[test]
+fn verbose_group_summary_goes_to_stdout() {
+    let site = server::start();
+    let words = scratch(&format!("verbose-groups-{}.txt", site.port));
+    let out = run_full(&["-v", "-g", "2", "-w", words.to_str().unwrap(), &site.url]);
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let last = stdout.lines().last().unwrap();
+    assert!(last.ends_with(" unique word groups"), "{stdout}");
 }
 
 #[test]
@@ -222,6 +269,37 @@ fn no_words() {
     let out = run(&["-n", "--json", "-g", "2", &site.url]);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["groups"], serde_json::json!([]));
+}
+
+#[test]
+fn unsupported_cewl_options_are_named() {
+    // never contacted: the options are rejected before any request
+    let url = "http://127.0.0.1:9/";
+    for (args, name) in [
+        (&["--keep-js", url][..], "--keep-js"),
+        (&["-v", "--keep-css", url], "--keep-css"),
+        (&["--capture-paths", url], "--capture-paths"),
+        (&["--capture-subdomains", url], "--capture-subdomains"),
+        (&["--capture-domain", url], "--capture-domain"),
+        (&["--capture-url-structure", url], "--capture-url-structure"),
+    ] {
+        let out = run_full(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(name), "{args:?}: {stderr}");
+        assert!(stderr.contains("not supported"), "{args:?}: {stderr}");
+    }
+    // -k/--keep and --meta-temp-dir are accepted and do nothing
+    let site = server::start();
+    assert_eq!(run(&["-k", &site.url]), expected("default.txt"));
+    assert_eq!(run(&["--keep", &site.url]), expected("default.txt"));
+    let dir = scratch("meta-temp");
+    let dir = dir.to_str().unwrap();
+    assert_eq!(
+        run(&["--meta-temp-dir", dir, &site.url]),
+        expected("default.txt")
+    );
 }
 
 #[test]

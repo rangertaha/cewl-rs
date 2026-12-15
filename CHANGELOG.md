@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--convert-umlauts` turns ä, ö, ü and ß (and the capitals) into ae, oe, ue and ss, like CeWL, in words and word groups
 - `-n`/`--no-words` leaves out the words and groups, like CeWL, e.g. to only collect emails or metadata
 - CeWL's `--proxy_host`, `--proxy_port`, `--proxy_username` and `--proxy_password` (also with dashes), as another way to give `--proxy`
+- CeWL's `--keep-js`, `--keep-css` and `--capture-*` options, which cewl-rs doesn't support, give an error that names them
 
 ### Changed
 
 - `-o` is `--offsite` and `-w`/`--write` writes the wordlist, as in CeWL (`--output` still works). CeWL's `--ua`, `--min_word_length`, `--max_word_length`, `--email_file` and `--debug` spellings are accepted too
+- `-v` progress goes to stdout before the words, like CeWL's (to stderr with `--json`), and names the offsite links it skips
 - `-k` is CeWL's `--keep`, accepted and ignored, so it no longer turns off TLS checks; use `--insecure` for that
 
 ## [0.1.0] - 2026-12-12

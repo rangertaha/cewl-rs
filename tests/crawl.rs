@@ -1297,10 +1297,17 @@ async fn cli_verbose_reports_redirects_and_cut_off_pages() {
         .await
         .unwrap();
     assert!(out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    // -v goes to stdout, like CeWL's
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let base = format!("http://127.0.0.1:{}", f.port);
     for line in [
         format!("{base}/moved redirected to {base}/redirected"),
+        format!("skipped http://localhost:{}/offsite: offsite link", f.port),
         format!(
             "skipped {base}/to-offsite: redirected offsite to http://localhost:{}/offsite",
             f.port
@@ -1309,7 +1316,7 @@ async fn cli_verbose_reports_redirects_and_cut_off_pages() {
         format!("skipped {base}/notes.txt: content type text/plain"),
         format!("skipped {base}/missing: status 404 Not Found"),
     ] {
-        assert!(stderr.lines().any(|l| l == line), "{line}\n{stderr}");
+        assert!(stdout.lines().any(|l| l == line), "{line}\n{stdout}");
     }
 
     let port = start_endless_server().await;
@@ -1323,10 +1330,10 @@ async fn cli_verbose_reports_redirects_and_cut_off_pages() {
         .await
         .unwrap();
     assert!(out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stderr.contains("/: only read the first 10485760 bytes"),
-        "{stderr}"
+        stdout.contains("/: only read the first 10485760 bytes"),
+        "{stdout}"
     );
 }
 
@@ -1421,11 +1428,12 @@ fn interrupt_cmd(
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    // -v progress comes on stdout; the words follow it there
+    let mut progress = BufReader::new(child.stdout.take().unwrap());
     let mut seen = String::new();
     loop {
         let mut line = String::new();
-        assert!(stderr.read_line(&mut line).unwrap() > 0, "{seen}");
+        assert!(progress.read_line(&mut line).unwrap() > 0, "{seen}");
         seen.push_str(&line);
         if line.starts_with("fetching ") && line.contains(wait_for) {
             break;
@@ -1449,16 +1457,30 @@ fn interrupt_cmd(
                 .status();
         }
     });
-    let mut stdout = Vec::new();
+    let mut rest = Vec::new();
+    progress.read_to_end(&mut rest).unwrap();
     child
-        .stdout
+        .stderr
         .take()
         .unwrap()
-        .read_to_end(&mut stdout)
+        .read_to_string(&mut seen)
         .unwrap();
-    stderr.read_to_string(&mut seen).unwrap();
     let status = child.wait().unwrap();
     let _ = tx.send(());
+    // Returned with the stderr text: the progress lines, so that stdout only
+    // has the words.
+    let mut stdout = Vec::new();
+    for line in rest.split_inclusive(|&b| b == b'\n') {
+        let text = String::from_utf8_lossy(line);
+        if text.starts_with("fetching ")
+            || text.starts_with("skipped ")
+            || text.contains(" unique words, ")
+        {
+            seen.push_str(&text);
+        } else {
+            stdout.extend_from_slice(line);
+        }
+    }
     std::process::Output {
         status,
         stdout,

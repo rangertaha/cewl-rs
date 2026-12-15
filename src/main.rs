@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::{Context, Result, bail};
-use clap::{CommandFactory, Parser};
+use clap::CommandFactory;
 
 use cewl_rs::cli::Args;
 use cewl_rs::{crawl, output};
@@ -110,7 +110,7 @@ fn is_broken_pipe(e: &anyhow::Error) -> bool {
 }
 
 async fn run() -> Result<()> {
-    let args = Args::parse();
+    let args = Args::parse_checked();
     if let Some(shell) = args.completions {
         clap_complete::generate(shell, &mut Args::command(), "cewl-rs", &mut io::stdout());
         return Ok(());
@@ -144,21 +144,21 @@ async fn run() -> Result<()> {
     }
 
     if cfg.verbose {
-        eprintln!(
+        cfg.progress(format_args!(
             "{} pages, {} unique words, {} emails",
             result.pages.len(),
             result.words.len(),
             result.emails.len()
-        );
+        ));
         if cfg.groups > 0 {
-            eprintln!("{} unique word groups", result.groups.len());
+            cfg.progress(format_args!("{} unique word groups", result.groups.len()));
         }
         if cfg.meta {
-            eprintln!(
+            cfg.progress(format_args!(
                 "{} documents, {} names in their metadata",
                 result.documents,
                 result.meta.len()
-            );
+            ));
         }
     }
 

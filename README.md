@@ -124,11 +124,12 @@ The names are read from the same fields CeWL gets from exiftool:
 
 A link is read as a document when its extension is one of those CeWL reads (pdf, doc, docx, xls, ppt and the like) or its content type says PDF or Office. Up to 20 MB of each is read, in memory, so CeWL's `--meta-temp-dir` and `-k`/`--keep` are accepted and ignored. Documents follow the same robots.txt, offsite, `--exclude` and `--allowed` rules as pages, but their text isn't added to the words. The names come after the emails, under a `Meta data found:` line, or go to `--meta-file` (also `--meta_file`, which implies `-a`). With `--json` they are in a `metadata` list.
 
-`-v` prints what it fetches and skips to stderr:
+`-v` prints what it fetches and skips to stdout, like CeWL, before the words. Use `-w` to keep the wordlist apart (with `--json` the progress goes to stderr):
 
 ```
-$ cewl-rs -v -d 2 http://127.0.0.1:8000/ > words.txt
+$ cewl-rs -v -d 2 -w words.txt http://127.0.0.1:8000/
 fetching http://127.0.0.1:8000/ (depth 0)
+skipped http://example.invalid/partner.html: offsite link
 fetching http://127.0.0.1:8000/about.html (depth 1)
 fetching http://127.0.0.1:8000/blog/index.html (depth 1)
 fetching http://127.0.0.1:8000/contact.html (depth 1)
@@ -215,7 +216,7 @@ CeWL's `--proxy_host`, `--proxy_port` (default 8080), `--proxy_username` and `--
 
 Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables (or their lowercase forms) are used, like curl does. Only http and https proxies are supported.
 
-Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors and `-v` output go to stderr, words go to stdout.
+CeWL's `--keep-js`, `--keep-css` and `--capture-*` options aren't supported; they fail with an error that says so. Run `cewl-rs --help` for the full list. Exit status is 0 on success, 1 on errors (including when no page could be fetched) and 2 on bad arguments. Errors go to stderr; words and `-v` output go to stdout (`-v` to stderr with `--json`).
 
 Ctrl-C (SIGINT) or SIGTERM stops the crawl and writes the words found so far, then exits with 130 or 143. A second signal exits at once.
 

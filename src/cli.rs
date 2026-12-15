@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use clap::error::ErrorKind;
 use url::Url;
 
 use crate::crawl::{Auth, AuthType, Config, default_user_agent, parse_header};
@@ -214,7 +215,7 @@ pub struct Args {
     #[arg(long)]
     pub ignore_robots: bool,
 
-    /// Print progress to stderr
+    /// Print progress to stdout, like CeWL (to stderr with --json)
     #[arg(short, long, visible_alias = "debug")]
     pub verbose: bool,
 
@@ -225,6 +226,21 @@ pub struct Args {
     /// Print the man page and exit
     #[arg(long, exclusive = true)]
     pub man: bool,
+
+    // CeWL options that cewl-rs doesn't support. They are parsed so that
+    // using one gives an error that names it; see `Args::unsupported`.
+    #[arg(long = "keep-js", hide = true)]
+    keep_js: bool,
+    #[arg(long = "keep-css", hide = true)]
+    keep_css: bool,
+    #[arg(long = "capture-paths", hide = true)]
+    capture_paths: bool,
+    #[arg(long = "capture-subdomains", hide = true)]
+    capture_subdomains: bool,
+    #[arg(long = "capture-domain", hide = true)]
+    capture_domain: bool,
+    #[arg(long = "capture-url-structure", hide = true)]
+    capture_url_structure: bool,
 }
 
 fn parse_url(s: &str) -> Result<Url, String> {
@@ -292,6 +308,40 @@ fn check_proxy(s: &str) -> Result<String, String> {
 }
 
 impl Args {
+    /// Parses the command line like [`Parser::parse`], and exits with a usage
+    /// error naming the option if a CeWL option that isn't supported was given.
+    pub fn parse_checked() -> Self {
+        let args = Self::parse();
+        if let Some(msg) = args.unsupported() {
+            <Self as clap::CommandFactory>::command()
+                .error(ErrorKind::ArgumentConflict, msg)
+                .exit();
+        }
+        args
+    }
+
+    /// Says which CeWL option that isn't supported was given, if any.
+    pub fn unsupported(&self) -> Option<String> {
+        let what = if self.keep_js {
+            "--keep-js (words from scripts)"
+        } else if self.keep_css {
+            "--keep-css (words from stylesheets)"
+        } else if self.capture_paths {
+            "--capture-paths (words from URL paths)"
+        } else if self.capture_subdomains {
+            "--capture-subdomains (words from subdomains)"
+        } else if self.capture_domain {
+            "--capture-domain (the domain as a word)"
+        } else if self.capture_url_structure {
+            "--capture-url-structure (words from URLs)"
+        } else {
+            return None;
+        };
+        Some(format!(
+            "the CeWL option {what} is not supported by cewl-rs"
+        ))
+    }
+
     /// The proxy URL from --proxy, or from --proxy-host and its companions.
     fn proxy_url(&self) -> Result<Option<String>> {
         let Some(host) = &self.proxy_host else {
@@ -360,6 +410,8 @@ impl Args {
         cfg.insecure = self.insecure;
         cfg.timeout = Duration::from_secs(self.timeout);
         cfg.verbose = self.verbose;
+        // Progress goes to stdout like CeWL's, unless stdout carries JSON.
+        cfg.verbose_to_stderr = self.json;
         Ok(cfg)
     }
 }

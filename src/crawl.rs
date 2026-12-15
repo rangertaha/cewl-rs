@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -50,6 +51,8 @@ pub struct Config {
     pub insecure: bool,
     pub timeout: Duration,
     pub verbose: bool,
+    /// `-v` lines go to stdout, like CeWL's, unless this is set (for --json).
+    pub verbose_to_stderr: bool,
 }
 
 impl Config {
@@ -76,6 +79,29 @@ impl Config {
             insecure: false,
             timeout: Duration::from_secs(10),
             verbose: false,
+            verbose_to_stderr: false,
+        }
+    }
+}
+
+impl Config {
+    /// Prints a `-v` line. A failed write (e.g. a closed pipe) is ignored
+    /// here; writing the words reports it.
+    pub fn progress(&self, msg: std::fmt::Arguments) {
+        if self.verbose_to_stderr {
+            eprintln!("{msg}");
+        } else {
+            let _ = writeln!(std::io::stdout(), "{msg}");
+        }
+    }
+
+    /// Says why a page was skipped: with -v, and always for the start page
+    /// (on stderr, as the crawl ends there).
+    fn skipped(&self, depth: usize, msg: std::fmt::Arguments) {
+        if depth == 0 {
+            eprintln!("{msg}");
+        } else if self.verbose {
+            self.progress(msg);
         }
     }
 }
@@ -563,6 +589,8 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
     let mut inflight = JoinSet::new();
     let mut started = 0usize;
     let mut bodies: HashSet<u64> = HashSet::new();
+    // Offsite links already reported by -v.
+    let mut offsite_seen: HashSet<String> = HashSet::new();
 
     loop {
         while inflight.len() < concurrency && cfg.max_pages.is_none_or(|m| started < m) {
@@ -577,14 +605,12 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                 }
                 if !robots[&key].allowed(&robots_path(&url)) {
                     // Always say why the start page was skipped.
-                    if cfg.verbose || depth == 0 {
-                        eprintln!("robots.txt disallows {url}");
-                    }
+                    cfg.skipped(depth, format_args!("robots.txt disallows {url}"));
                     continue;
                 }
             }
             if cfg.verbose {
-                eprintln!("fetching {url} (depth {depth})");
+                cfg.progress(format_args!("fetching {url} (depth {depth})"));
             }
             started += 1;
             let task = fetch_page(
@@ -617,40 +643,46 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
                     hosts.insert(host_key(&target));
                 } else if !cfg.offsite && !hosts.contains(&host_key(&target)) {
                     if cfg.verbose {
-                        eprintln!("skipped {url}: redirected offsite to {target}");
+                        cfg.progress(format_args!(
+                            "skipped {url}: redirected offsite to {target}"
+                        ));
                     }
                     continue;
                 } else if let Some(why) = filtered(cfg, &target) {
                     if cfg.verbose {
-                        eprintln!("skipped {url}: redirected to {target}, {why}");
+                        cfg.progress(format_args!("skipped {url}: redirected to {target}, {why}"));
                     }
                     continue;
                 }
                 if seen.insert(target.to_string()) {
                     if cfg.verbose {
-                        eprintln!("{url} redirected to {target}");
+                        cfg.progress(format_args!("{url} redirected to {target}"));
                     }
                     queue.push_front((target, depth, hops + 1));
-                } else if cfg.verbose || depth == 0 {
-                    eprintln!("skipped {url}: redirected to {target}, already seen");
+                } else {
+                    cfg.skipped(
+                        depth,
+                        format_args!("skipped {url}: redirected to {target}, already seen"),
+                    );
                 }
                 continue;
             }
             Ok(Outcome::Document { names, truncated }) => {
                 if cfg.verbose {
                     if truncated {
-                        eprintln!("{url}: only read the first {} bytes", meta::MAX_DOC_BYTES);
+                        cfg.progress(format_args!(
+                            "{url}: only read the first {} bytes",
+                            meta::MAX_DOC_BYTES
+                        ));
                     }
-                    eprintln!("{url}: {} names in the metadata", names.len());
+                    cfg.progress(format_args!("{url}: {} names in the metadata", names.len()));
                 }
                 result.documents += 1;
                 result.meta.extend(names);
                 continue;
             }
             Ok(Outcome::Skipped(why)) => {
-                if cfg.verbose || depth == 0 {
-                    eprintln!("skipped {url}: {why}");
-                }
+                cfg.skipped(depth, format_args!("skipped {url}: {why}"));
                 continue;
             }
             Err(e) => {
@@ -661,12 +693,16 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
         };
 
         if page.truncated && cfg.verbose {
-            eprintln!("{url}: only read the first {MAX_PAGE_BYTES} bytes");
+            cfg.progress(format_args!(
+                "{url}: only read the first {MAX_PAGE_BYTES} bytes"
+            ));
         }
         // The same page under two URLs (e.g. / and /index.html) is only counted once.
         if !bodies.insert(page.body_hash) {
             if cfg.verbose {
-                eprintln!("skipped {url}: same content as an earlier page");
+                cfg.progress(format_args!(
+                    "skipped {url}: same content as an earlier page"
+                ));
             }
             continue;
         }
@@ -683,12 +719,15 @@ async fn crawl_into(cfg: &Config, result: &mut CrawlResult) -> Result<()> {
         if depth < cfg.depth {
             for link in page.links {
                 if !cfg.offsite && !hosts.contains(&host_key(&link)) {
+                    if cfg.verbose && offsite_seen.insert(link.to_string()) {
+                        cfg.progress(format_args!("skipped {link}: offsite link"));
+                    }
                     continue;
                 }
                 if seen.insert(link.to_string()) {
                     if let Some(why) = filtered(cfg, &link) {
                         if cfg.verbose {
-                            eprintln!("skipped {link}: {why}");
+                            cfg.progress(format_args!("skipped {link}: {why}"));
                         }
                         continue;
                     }
