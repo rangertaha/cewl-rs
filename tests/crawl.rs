@@ -2256,3 +2256,49 @@ fn argument_errors_found_after_parsing_exit_with_2() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
 }
+
+/// `/` links `/a` (slow) and `/b`; `/b` links `/c`. `/a` and `/c` have the
+/// same body, which links `/d`, and `/c` links `/e` too, which links `/f`.
+async fn start_slow_server() -> u16 {
+    async fn page(req: Request) -> Response {
+        let same = r#"<p>Sameword <a href="/d">d</a> <a href="/e">e</a></p>"#;
+        match req.uri().path() {
+            "/" => Html(r#"<a href="/a">a</a> <a href="/b">b</a>"#).into_response(),
+            "/a" => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Html(same).into_response()
+            }
+            "/b" => Html(r#"<p>Bword <a href="/c">c</a></p>"#).into_response(),
+            "/c" => Html(same).into_response(),
+            "/d" => Html("<p>Dword</p>").into_response(),
+            "/e" => Html(r#"<p>Eword <a href="/f">f</a></p>"#).into_response(),
+            "/f" => Html("<p>Fword</p>").into_response(),
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(get(page)))
+            .await
+            .unwrap();
+    });
+    port
+}
+
+#[tokio::test]
+async fn slow_pages_dont_change_the_words() {
+    let port = start_slow_server().await;
+    let mut cfg = Config::new(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+    cfg.robots = false;
+    // /c comes back before /a, but /a is the shallower copy, so its links
+    // are followed
+    cfg.depth = 2;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "Dword") && has(&r, "Eword"), "{:?}", r.words);
+    assert_eq!(r.words["Sameword"], 1);
+    // /e is two links from / (through /a), not three (through /b and /c)
+    cfg.depth = 3;
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "Fword"), "{:?}", r.words);
+}
