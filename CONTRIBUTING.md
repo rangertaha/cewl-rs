@@ -6,7 +6,8 @@ Bug reports and pull requests are welcome. Keep PRs small and focused on one cha
 
 ```bash
 make build      # cargo build --release
-make test       # fmt check, clippy and all tests
+make test       # all tests
+make check      # fmt check, clippy and all tests, like CI
 make e2e        # runs the binary against the fixture site
 make compare    # side by side with cewl, needs cewl installed
 ```
