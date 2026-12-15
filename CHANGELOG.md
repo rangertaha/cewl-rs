@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - With `-e -a -w FILE` the metadata names on stdout get their `Meta data found:` line again, so they don't run into the emails
+- A bad `--proxy-host`, or an Authorization header with `--auth-type`, exits with 2 like other usage errors instead of 1
 
 ## [0.1.0] - 2026-12-12
 

@@ -2216,3 +2216,28 @@ async fn cli_cewl_proxy_options() {
         "{log:?}"
     );
 }
+
+#[test]
+fn argument_errors_found_after_parsing_exit_with_2() {
+    for args in [
+        &["--proxy-host", "a/b"][..],
+        &[
+            "--auth-type",
+            "basic",
+            "--auth-user",
+            "u",
+            "--auth-pass",
+            "p",
+            "-H",
+            "Authorization: x",
+        ],
+    ] {
+        // port 9 (discard) is never reached: the arguments fail first
+        let out = command()
+            .args(args)
+            .arg("http://127.0.0.1:9/")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
