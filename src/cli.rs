@@ -147,7 +147,7 @@ pub struct Args {
     pub proxy: Option<String>,
 
     /// HTTP proxy host, the same as --proxy http://HOST:PORT
-    #[arg(long, visible_alias = "proxy_host", value_name = "HOST")]
+    #[arg(long, visible_alias = "proxy_host", value_name = "HOST", value_parser = check_proxy_host)]
     pub proxy_host: Option<String>,
 
     /// Port for --proxy-host
@@ -307,12 +307,40 @@ fn check_proxy(s: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+fn check_proxy_host(s: &str) -> Result<String, String> {
+    proxy_host_url(s, 8080)?;
+    Ok(s.to_string())
+}
+
+/// The http:// proxy URL for a --proxy-host and port, if the host is only a
+/// host name or address.
+fn proxy_host_url(host: &str, port: u16) -> Result<Url, String> {
+    // An IPv6 address needs brackets in a URL.
+    let host_part = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    Url::parse(&format!("http://{host_part}:{port}"))
+        .ok()
+        .filter(|u| {
+            u.host_str().is_some_and(|h| !h.is_empty())
+                && u.path() == "/"
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+        })
+        .ok_or_else(|| format!("--proxy-host {host:?} is not a host name or address"))
+}
+
 impl Args {
     /// Parses the command line like [`Parser::parse`], and exits with a usage
-    /// error naming the option if a CeWL option that isn't supported was given.
+    /// error if a CeWL option that isn't supported was given, or options that
+    /// can't be used together.
     pub fn parse_checked() -> Self {
         let args = Self::parse();
-        if let Some(msg) = args.unsupported() {
+        if let Some(msg) = args.unsupported().or_else(|| args.conflict()) {
             <Self as clap::CommandFactory>::command()
                 .error(ErrorKind::ArgumentConflict, msg)
                 .exit();
@@ -342,28 +370,22 @@ impl Args {
         ))
     }
 
+    /// Says which options given can't be used together, if any.
+    pub fn conflict(&self) -> Option<String> {
+        let auth_header = self
+            .headers
+            .iter()
+            .any(|h| parse_header(h).is_ok_and(|(name, _)| name == reqwest::header::AUTHORIZATION));
+        (self.auth_type.is_some() && auth_header)
+            .then(|| "use either an Authorization header or --auth-type, not both".to_string())
+    }
+
     /// The proxy URL from --proxy, or from --proxy-host and its companions.
     fn proxy_url(&self) -> Result<Option<String>> {
         let Some(host) = &self.proxy_host else {
             return Ok(self.proxy.clone());
         };
-        // An IPv6 address needs brackets in a URL.
-        let host_part = if host.contains(':') && !host.starts_with('[') {
-            format!("[{host}]")
-        } else {
-            host.clone()
-        };
-        let mut url = Url::parse(&format!("http://{host_part}:{}", self.proxy_port))
-            .ok()
-            .filter(|u| {
-                u.host_str().is_some_and(|h| !h.is_empty())
-                    && u.path() == "/"
-                    && u.username().is_empty()
-                    && u.password().is_none()
-                    && u.query().is_none()
-                    && u.fragment().is_none()
-            })
-            .with_context(|| format!("--proxy-host {host:?} is not a host name or address"))?;
+        let mut url = proxy_host_url(host, self.proxy_port).map_err(anyhow::Error::msg)?;
         if let Some(user) = &self.proxy_username {
             // These percent-encode the values; they can't fail for an http URL.
             let _ = url.set_username(user);
@@ -583,7 +605,12 @@ mod tests {
             &["--proxy-host", "u@127.0.0.1"],
             &["--proxy-host", ""],
         ] {
-            let err = proxy_of(args).unwrap_err();
+            // a usage error, like a bad --proxy
+            let mut argv = vec!["cewl-rs"];
+            argv.extend_from_slice(args);
+            argv.push("http://127.0.0.1/");
+            let err = Args::try_parse_from(&argv).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{args:?}");
             assert!(err.to_string().contains("--proxy-host"), "{args:?}: {err}");
         }
         for args in [
@@ -599,6 +626,32 @@ mod tests {
             let err = Args::try_parse_from(&argv).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
         }
+    }
+
+    #[test]
+    fn authorization_header_conflicts_with_auth_type() {
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["cewl-rs"];
+            argv.extend_from_slice(args);
+            argv.push("http://127.0.0.1/");
+            Args::try_parse_from(&argv).unwrap()
+        };
+        let auth = [
+            "--auth-type",
+            "basic",
+            "--auth-user",
+            "u",
+            "--auth-pass",
+            "p",
+        ];
+        let msg = parse(&[&auth[..], &["-H", "authorization: x"]].concat()).conflict();
+        assert!(msg.unwrap().contains("--auth-type"));
+        assert_eq!(parse(&auth).conflict(), None);
+        assert_eq!(parse(&["-H", "Authorization: x"]).conflict(), None);
+        assert_eq!(
+            parse(&[&auth[..], &["-H", "X-Authorization: x"]].concat()).conflict(),
+            None
+        );
     }
 
     #[test]
