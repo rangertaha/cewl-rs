@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Word groups with `-g`/`--groups N`, like CeWL: groups of N words next to each other, listed after the words and in `--json`
 - `--exclude FILE` and `--allowed REGEX` to skip paths or only follow matching ones, like CeWL; they also apply to redirects
+- Basic and digest auth with `--auth-type`, `--auth-user` and `--auth-pass` (also CeWL's `--auth_type` spellings), only sent to the start host
 
 ## [0.1.0] - 2026-12-12
 

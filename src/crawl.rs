@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use regex::Regex;
+use reqwest::StatusCode;
 use reqwest::header::{
-    CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION, PROXY_AUTHORIZATION,
+    AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION, PROXY_AUTHORIZATION,
+    WWW_AUTHENTICATE,
 };
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -36,6 +38,8 @@ pub struct Config {
     pub groups: usize,
     pub user_agent: String,
     pub headers: Vec<String>,
+    /// HTTP basic or digest auth, only sent to the start host.
+    pub auth: Option<Auth>,
     pub proxy: Option<String>,
     /// Without `proxy`, use the proxy environment variables (HTTP_PROXY,
     /// HTTPS_PROXY, ALL_PROXY, NO_PROXY).
@@ -62,6 +66,7 @@ impl Config {
             groups: 0,
             user_agent: default_user_agent(),
             headers: Vec::new(),
+            auth: None,
             proxy: None,
             env_proxy: true,
             insecure: false,
@@ -69,6 +74,21 @@ impl Config {
             verbose: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AuthType {
+    Basic,
+    Digest,
+}
+
+/// Credentials for HTTP basic or digest auth (CeWL's `--auth_type`,
+/// `--auth_user` and `--auth_pass`).
+#[derive(Debug, Clone)]
+pub struct Auth {
+    pub kind: AuthType,
+    pub user: String,
+    pub pass: String,
 }
 
 pub fn default_user_agent() -> String {
@@ -161,12 +181,16 @@ fn is_proxy_auth(name: &HeaderName) -> bool {
     name == PROXY_AUTHORIZATION
 }
 
-/// The client plus the -H credential headers, which are added per request
-/// only for the start host.
+/// The client plus the -H credential headers and --auth-type credentials,
+/// which are added per request only for the start host.
 #[derive(Clone)]
 struct Http {
     client: reqwest::Client,
     credentials: HeaderMap,
+    auth: Option<Auth>,
+    /// The last digest challenge from the start host. It's reused for later
+    /// requests (with a higher nonce count) until the server sends a new one.
+    digest: Arc<Mutex<Option<digest_auth::WwwAuthenticateHeader>>>,
     start_host: (String, Option<u16>),
 }
 
@@ -175,6 +199,9 @@ impl Http {
         let mut credentials = HeaderMap::new();
         for h in &cfg.headers {
             let (name, value) = parse_header(h)?;
+            if cfg.auth.is_some() && name == AUTHORIZATION {
+                bail!("use either an Authorization header or --auth-type, not both");
+            }
             if is_credential(&name) {
                 credentials.append(name, value);
             }
@@ -182,18 +209,73 @@ impl Http {
         Ok(Self {
             client: build_client(cfg)?,
             credentials,
+            auth: cfg.auth.clone(),
+            digest: Arc::default(),
             start_host: (host_key(&cfg.start), cfg.start.port_or_known_default()),
         })
     }
 
+    fn is_start_host(&self, url: &Url) -> bool {
+        (host_key(url), url.port_or_known_default()) == self.start_host
+    }
+
     fn get(&self, url: &Url) -> reqwest::RequestBuilder {
         let req = self.client.get(url.clone());
-        if (host_key(url), url.port_or_known_default()) == self.start_host {
-            req.headers(self.credentials.clone())
-        } else {
-            req
+        if !self.is_start_host(url) {
+            return req;
+        }
+        let req = req.headers(self.credentials.clone());
+        match &self.auth {
+            Some(a) if a.kind == AuthType::Basic => req.basic_auth(&a.user, Some(&a.pass)),
+            Some(a) => match self.digest_header(url, a) {
+                Some(value) => req.header(AUTHORIZATION, value),
+                None => req,
+            },
+            None => req,
         }
     }
+
+    /// The Authorization value for `url` from the saved digest challenge.
+    fn digest_header(&self, url: &Url, auth: &Auth) -> Option<String> {
+        let mut challenge = self.digest.lock().unwrap();
+        let ctx =
+            digest_auth::AuthContext::new(auth.user.as_str(), auth.pass.as_str(), robots_path(url));
+        Some(challenge.as_mut()?.respond(&ctx).ok()?.to_header_string())
+    }
+
+    /// Sends a GET. With digest auth, a 401 with a new challenge from the
+    /// start host is answered once; a second 401 is returned as it is.
+    async fn send(&self, url: &Url) -> reqwest::Result<reqwest::Response> {
+        let resp = self.get(url).send().await?;
+        if resp.status() == StatusCode::UNAUTHORIZED
+            && self.is_start_host(url)
+            && self
+                .auth
+                .as_ref()
+                .is_some_and(|a| a.kind == AuthType::Digest)
+            && let Some(challenge) = digest_challenge(&resp)
+        {
+            *self.digest.lock().unwrap() = Some(challenge);
+            return self.get(url).send().await;
+        }
+        Ok(resp)
+    }
+}
+
+/// The digest challenge in a response's WWW-Authenticate headers, if any.
+fn digest_challenge(resp: &reqwest::Response) -> Option<digest_auth::WwwAuthenticateHeader> {
+    resp.headers()
+        .get_all(WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| {
+            // the scheme name is case-insensitive
+            let v = v.trim_start();
+            v.get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("digest "))
+                .then(|| &v[7..])
+        })
+        .find_map(|params| digest_auth::parse(params).ok())
 }
 
 /// Builds the HTTP client. Credential headers from `-H` are left out; see
@@ -310,7 +392,7 @@ async fn fetch_robots(http: &Http, throttle: &Throttle, url: &Url, user_agent: &
     let mut redirects = 0;
     loop {
         throttle.wait().await;
-        let resp = http.get(&robots_url).send().await;
+        let resp = http.send(&robots_url).await;
         if let Ok(r) = &resp
             && r.status().is_redirection()
         {
@@ -373,7 +455,7 @@ async fn fetch_page(
     groups: usize,
 ) -> Result<Outcome> {
     throttle.wait().await;
-    let resp = http.get(&url).send().await?;
+    let resp = http.send(&url).await?;
     let status = resp.status();
     if status.is_redirection() {
         return Ok(match redirect_target(&resp) {

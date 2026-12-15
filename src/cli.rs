@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use url::Url;
 
-use crate::crawl::{Config, default_user_agent, parse_header};
+use crate::crawl::{Auth, AuthType, Config, default_user_agent, parse_header};
 use crate::words::WordOptions;
 
 /// Crawl a website and build a wordlist from its text.
@@ -81,6 +81,34 @@ pub struct Args {
     /// only to --proxy
     #[arg(short = 'H', long = "header", value_name = "HEADER", value_parser = check_header)]
     pub headers: Vec<String>,
+
+    /// HTTP auth to use with --auth-user and --auth-pass, only sent to the start host
+    #[arg(
+        long = "auth-type",
+        visible_alias = "auth_type",
+        value_enum,
+        ignore_case = true,
+        requires_all = ["auth_user", "auth_pass"]
+    )]
+    pub auth_type: Option<AuthType>,
+
+    /// Username for --auth-type
+    #[arg(
+        long = "auth-user",
+        visible_alias = "auth_user",
+        value_name = "USER",
+        requires = "auth_type"
+    )]
+    pub auth_user: Option<String>,
+
+    /// Password for --auth-type
+    #[arg(
+        long = "auth-pass",
+        visible_alias = "auth_pass",
+        value_name = "PASS",
+        requires = "auth_type"
+    )]
+    pub auth_pass: Option<String>,
 
     /// HTTP or HTTPS proxy URL, e.g. http://127.0.0.1:8080. Without it the
     /// HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY variables are used
@@ -214,6 +242,15 @@ impl Args {
         cfg.groups = self.groups.unwrap_or(0);
         cfg.user_agent = self.user_agent.clone();
         cfg.headers = self.headers.clone();
+        if let (Some(kind), Some(user), Some(pass)) =
+            (self.auth_type, &self.auth_user, &self.auth_pass)
+        {
+            cfg.auth = Some(Auth {
+                kind,
+                user: user.clone(),
+                pass: pass.clone(),
+            });
+        }
         cfg.proxy = self.proxy.clone();
         cfg.insecure = self.insecure;
         cfg.timeout = Duration::from_secs(self.timeout);
@@ -311,6 +348,26 @@ mod tests {
             &["cewl-rs", "--timeout", "ten", "http://127.0.0.1/"],
             &["cewl-rs", "-g", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--allowed", "(", "http://127.0.0.1/"],
+            // auth needs all three, and a known type
+            &["cewl-rs", "--auth-type", "basic", "http://127.0.0.1/"],
+            &[
+                "cewl-rs",
+                "--auth-user",
+                "u",
+                "--auth-pass",
+                "p",
+                "http://127.0.0.1/",
+            ],
+            &[
+                "cewl-rs",
+                "--auth-type",
+                "ntlm",
+                "--auth-user",
+                "u",
+                "--auth-pass",
+                "p",
+                "http://127.0.0.1/",
+            ],
         ] {
             let err = Args::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
@@ -364,5 +421,42 @@ mod tests {
             "{err:#}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn auth_options() {
+        let cfg = |args: &[&str]| Args::try_parse_from(args).unwrap().to_config().unwrap();
+        assert!(cfg(&["cewl-rs", "http://127.0.0.1/"]).auth.is_none());
+        // CeWL's spellings, and the type in any case
+        let auth = cfg(&[
+            "cewl-rs",
+            "--auth_type",
+            "Digest",
+            "--auth_user",
+            "admin",
+            "--auth_pass",
+            "secret",
+            "http://127.0.0.1/",
+        ])
+        .auth
+        .unwrap();
+        assert_eq!(auth.kind, AuthType::Digest);
+        assert_eq!(
+            (auth.user.as_str(), auth.pass.as_str()),
+            ("admin", "secret")
+        );
+        let auth = cfg(&[
+            "cewl-rs",
+            "--auth-type",
+            "basic",
+            "--auth-user",
+            "a",
+            "--auth-pass",
+            "b",
+            "http://127.0.0.1/",
+        ])
+        .auth
+        .unwrap();
+        assert_eq!(auth.kind, AuthType::Basic);
     }
 }
