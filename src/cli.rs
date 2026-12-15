@@ -107,6 +107,14 @@ pub struct Args {
     #[arg(long, value_parser = at_least_one::<usize>)]
     pub max_pages: Option<usize>,
 
+    /// File of paths not to follow, one per line, e.g. /logout or /search?q=1
+    #[arg(long, value_name = "FILE")]
+    pub exclude: Option<PathBuf>,
+
+    /// Only follow links whose path matches this regex, e.g. "^/blog/"
+    #[arg(long, value_name = "REGEX", value_parser = parse_regex)]
+    pub allowed: Option<regex::Regex>,
+
     /// Don't fetch or follow robots.txt
     #[arg(long)]
     pub ignore_robots: bool,
@@ -143,6 +151,22 @@ where
     }
 }
 
+fn parse_regex(s: &str) -> Result<regex::Regex, String> {
+    regex::Regex::new(s).map_err(|e| e.to_string())
+}
+
+/// Reads an --exclude file: one path per line, blank lines skipped.
+fn read_exclude(path: &std::path::Path) -> Result<std::collections::HashSet<String>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("can't read exclude file {}", path.display()))?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 fn check_user_agent(s: &str) -> Result<String, String> {
     reqwest::header::HeaderValue::from_str(s)
         .map_err(|_| "not a valid header value".to_string())?;
@@ -173,6 +197,10 @@ impl Args {
         cfg.depth = self.depth;
         cfg.offsite = self.offsite;
         cfg.max_pages = self.max_pages;
+        if let Some(path) = &self.exclude {
+            cfg.exclude = read_exclude(path)?;
+        }
+        cfg.allowed = self.allowed.clone();
         cfg.concurrency = self.concurrency;
         cfg.delay = Duration::from_millis(self.delay);
         cfg.robots = !self.ignore_robots;
@@ -282,6 +310,7 @@ mod tests {
             &["cewl-rs", "--max-pages", "-1", "http://127.0.0.1/"],
             &["cewl-rs", "--timeout", "ten", "http://127.0.0.1/"],
             &["cewl-rs", "-g", "0", "http://127.0.0.1/"],
+            &["cewl-rs", "--allowed", "(", "http://127.0.0.1/"],
         ] {
             let err = Args::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
@@ -297,5 +326,43 @@ mod tests {
             cfg(&["cewl-rs", "--groups", "2", "http://127.0.0.1/"]).groups,
             2
         );
+    }
+
+    #[test]
+    fn exclude_file_and_allowed() {
+        let dir = std::env::temp_dir().join(format!("cewl-rs-exclude-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("exclude.txt");
+        std::fs::write(&file, "/logout\n\n  /search?q=1  \n").unwrap();
+
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "--exclude",
+            file.to_str().unwrap(),
+            "--allowed",
+            "^/blog/",
+            "http://127.0.0.1/",
+        ])
+        .unwrap();
+        let cfg = args.to_config().unwrap();
+        let mut exclude: Vec<&str> = cfg.exclude.iter().map(String::as_str).collect();
+        exclude.sort();
+        assert_eq!(exclude, ["/logout", "/search?q=1"]);
+        assert!(cfg.allowed.unwrap().is_match("/blog/x"));
+
+        let missing = dir.join("missing.txt");
+        let args = Args::try_parse_from([
+            "cewl-rs",
+            "--exclude",
+            missing.to_str().unwrap(),
+            "http://127.0.0.1/",
+        ])
+        .unwrap();
+        let err = args.to_config().unwrap_err();
+        assert!(
+            format!("{err:#}").contains("can't read exclude file"),
+            "{err:#}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -230,6 +230,35 @@ async fn deeper_depth() {
 }
 
 #[tokio::test]
+async fn exclude_paths() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.exclude = ["/about".to_string(), "/moved".to_string()].into();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "levelonetext"));
+    assert!(!has(&r, "résumé") && !has(&r, "redirectedword"));
+    let p = paths(&f);
+    assert!(!p.contains(&"/about".to_string()) && !p.contains(&"/moved".to_string()));
+}
+
+#[tokio::test]
+async fn allowed_paths() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.depth = 3;
+    // the start page is fetched even though it doesn't match
+    cfg.allowed = Some(regex::Regex::new("^/(level|moved)").unwrap());
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "Welcome") && has(&r, "levelthreetext"));
+    assert!(!has(&r, "résumé"));
+    // /moved is followed, but where it redirects to doesn't match
+    assert!(!has(&r, "redirectedword"));
+    let p = paths(&f);
+    assert!(p.contains(&"/moved".to_string()), "{p:?}");
+    assert!(!p.contains(&"/about".to_string()) && !p.contains(&"/redirected".to_string()));
+}
+
+#[tokio::test]
 async fn ignore_robots() {
     let f = start_server().await;
     let mut cfg = config(&f);

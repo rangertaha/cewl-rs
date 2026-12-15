@@ -156,11 +156,15 @@ Other options:
     --delay            milliseconds between requests
     --timeout          request timeout in seconds (default 10)
     --max-pages        stop after this many pages
+    --exclude          file of paths not to follow, one per line
+    --allowed          only follow links whose path matches this regex
     --completions      print bash, zsh, fish, elvish or powershell completions
     --man              print the man page
 ```
 
 Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
+
+`--exclude` and `--allowed` work like CeWL's. Each line of the `--exclude` file is a path, with the query if there is one (`/logout`, `/search?q=1`), and links to exactly that path aren't followed. `--allowed` is a regex searched for in a link's path, so `--allowed '^/blog/'` stays under `/blog/`. Both also apply to redirects, but never to the start URL.
 
 Without `--proxy`, the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables (or their lowercase forms) are used, like curl does. Only http and https proxies are supported.
 
@@ -179,6 +183,7 @@ On the fixture site with `-d 2`:
 * cewl found 81 unique words. cewl-rs with `--ignore-robots --attrs` found 77, and all 77 are in cewl's list.
 * Only in cewl: `old`, `address`, `archive` (from an HTML comment) and `Probat` (cewl keeps the letters of `Probat5`; cewl-rs drops words with digits unless `--with-numbers` is set).
 * cewl doesn't fetch robots.txt, so it crawls `/private/`. It also reads alt, title and meta text by default. cewl-rs does neither unless asked, which is why its default list has 65 words.
+* cewl checks `--allowed` and `--exclude` against the start URL too, so `cewl --allowed '^/blog/' http://site/` fetches nothing. cewl-rs always fetches the start URL and applies them to the links and redirects it follows.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
 * In cewl `-o` means offsite; in cewl-rs it is the output file (`--offsite` is the long flag).
 
@@ -203,4 +208,3 @@ MIT, see [LICENSE](LICENSE). cewl-rs is a separate implementation and shares no 
 
 * Metadata from linked documents (PDF, Office files), like cewl's `-a`
 * Basic and digest auth options
-* Path include and exclude filters
