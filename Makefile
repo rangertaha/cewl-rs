@@ -19,7 +19,7 @@ TARGET_FLAG := --target $(TARGET)
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help build install test e2e fmt fmt-check lint check coverage compare media assets deb rpm clean
+.PHONY: help build install test e2e fmt fmt-check lint check coverage compare bench media assets deb rpm clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -55,6 +55,9 @@ coverage: ## Line coverage (needs cargo-llvm-cov)
 compare: build ## Compare the wordlists with CeWL, if it's installed
 	scripts/compare.sh $(BIN)
 	$(CARGO) test --locked --test e2e -- --ignored
+
+bench: build ## Compare speed and memory with the original
+	scripts/benchmark.sh $(BIN)
 
 media: build ## Record the screenshots and videos (pip install -r docs/media/requirements.txt)
 	CEWL_BIN=$(BIN) $(PYTHON) docs/media/record.py docs/media/tapes/*.tape
