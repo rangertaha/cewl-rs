@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Word groups with `-g`/`--groups N`, like CeWL: groups of N words next to each other, listed after the words and in `--json`
-- `--exclude FILE` and `--allowed REGEX` to skip paths or only follow matching ones, like CeWL; they also apply to redirects
+- `--exclude FILE` and `--allowed REGEX` to skip paths or only follow matching ones, like CeWL; they also apply to redirects and to the start URL
 - Basic and digest auth with `--auth-type`, `--auth-user` and `--auth-pass` (also CeWL's `--auth_type` spellings), only sent to the start host
 - `-a`/`--meta` lists the author names in the metadata of linked PDF and Office files (docx, xlsx, pptx and the 97-2003 doc, xls, ppt), like CeWL's `-a`, without exiftool. `--meta-file` (also `--meta_file`) writes them to a file, and `--json` has them in `metadata`
 - A start URL without a scheme gets `http://`, like CeWL

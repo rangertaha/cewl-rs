@@ -246,8 +246,8 @@ async fn allowed_paths() {
     let f = start_server().await;
     let mut cfg = config(&f);
     cfg.depth = 3;
-    // the start page is fetched even though it doesn't match
-    cfg.allowed = Some(regex::Regex::new("^/(level|moved)").unwrap());
+    // the start page has to match too, as in CeWL
+    cfg.allowed = Some(regex::Regex::new("^/$|^/(level|moved)").unwrap());
     let r = crawl(&cfg).await.unwrap();
     assert!(has(&r, "Welcome") && has(&r, "levelthreetext"));
     assert!(!has(&r, "résumé"));
@@ -256,6 +256,36 @@ async fn allowed_paths() {
     let p = paths(&f);
     assert!(p.contains(&"/moved".to_string()), "{p:?}");
     assert!(!p.contains(&"/about".to_string()) && !p.contains(&"/redirected".to_string()));
+}
+
+#[tokio::test]
+async fn exclude_needs_the_exact_path() {
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    // "/level" doesn't exclude "/level1"; a redirect target is checked too
+    cfg.exclude = ["/level".to_string(), "/redirected".to_string()].into();
+    let r = crawl(&cfg).await.unwrap();
+    assert!(has(&r, "levelonetext") && !has(&r, "redirectedword"));
+    let p = paths(&f);
+    assert!(p.contains(&"/moved".to_string()), "{p:?}");
+    assert!(!p.contains(&"/redirected".to_string()), "{p:?}");
+}
+
+#[tokio::test]
+async fn path_filters_apply_to_the_start_url() {
+    // as in CeWL, whose URL checks also see the start URL
+    let f = start_server().await;
+    let mut cfg = config(&f);
+    cfg.allowed = Some(regex::Regex::new("^/level").unwrap());
+    assert!(crawl(&cfg).await.unwrap().pages.is_empty());
+    // the host isn't part of what --allowed is matched against
+    cfg.allowed = Some(regex::Regex::new("127").unwrap());
+    assert!(crawl(&cfg).await.unwrap().pages.is_empty());
+    cfg.allowed = None;
+    cfg.exclude = ["/".to_string()].into();
+    assert!(crawl(&cfg).await.unwrap().pages.is_empty());
+    // nothing was requested, not even robots.txt
+    assert!(paths(&f).is_empty(), "{:?}", paths(&f));
 }
 
 #[tokio::test]
@@ -2003,4 +2033,58 @@ async fn no_words_with_meta() {
         "{out}"
     );
     assert!(!out.contains("Email addresses found"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_exclude_and_allowed() {
+    let f = start_server().await;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("exclude");
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = dir.join(format!("list-{}.txt", f.port));
+    // blank lines and surrounding spaces are ignored, CRLF too
+    std::fs::write(&list, "  /about \r\n\n/level1\n").unwrap();
+    let url = format!("http://127.0.0.1:{}/", f.port);
+    let (u, l) = (url.clone(), list.to_str().unwrap().to_string());
+    let out = tokio::task::spawn_blocking(move || {
+        run_cli(vec!["--exclude".into(), l, "-d".into(), "1".into(), u])
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("Welcome") && !stdout.contains("levelonetext"));
+    assert!(!stdout.contains("café"), "{stdout}");
+
+    // the start page itself: says why, and fails as nothing was fetched
+    let u = url.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        run_cli(vec!["--allowed".into(), "^/about$".into(), u])
+    })
+    .await
+    .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!("skipped {url}: path doesn't match --allowed")),
+        "{stderr}"
+    );
+
+    // a missing exclude file and a bad regex
+    let missing = dir.join("missing.txt").to_str().unwrap().to_string();
+    let u = url.clone();
+    let out = tokio::task::spawn_blocking(move || run_cli(vec!["--exclude".into(), missing, u]))
+        .await
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("exclude file"));
+    let out =
+        tokio::task::spawn_blocking(move || run_cli(vec!["--allowed".into(), "(".into(), url]))
+            .await
+            .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--allowed"));
 }

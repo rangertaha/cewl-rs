@@ -201,7 +201,7 @@ Other options:
 
 Authorization and Cookie headers given with `-H` are only sent to the start host (same host and port), not to another host reached by a redirect or with `--offsite`. A Proxy-Authorization header is only sent to the `--proxy` (also when it opens a tunnel for https), never to a site, and is ignored without `--proxy`. Other `-H` headers are sent everywhere.
 
-`--exclude` and `--allowed` work like CeWL's. Each line of the `--exclude` file is a path, with the query if there is one (`/logout`, `/search?q=1`), and links to exactly that path aren't followed. `--allowed` is a regex searched for in a link's path, so `--allowed '^/blog/'` stays under `/blog/`. Both also apply to redirects, but never to the start URL.
+`--exclude` and `--allowed` work like CeWL's. Each line of the `--exclude` file is a path, with the query if there is one (`/logout`, `/search?q=1`), and links to exactly that path aren't followed. `--allowed` is a regex searched for in a link's path, so `--allowed '^/blog/'` stays under `/blog/`. Both also apply to redirects and, as in CeWL, to the start URL: if it is filtered out nothing is fetched, so `--allowed` has to match the start path too (`--allowed '^/$|^/blog/'`).
 
 `--auth-type basic` or `--auth-type digest` with `--auth-user` and `--auth-pass` logs in with HTTP auth, like CeWL (its `--auth_type`, `--auth_user` and `--auth_pass` spellings work too). Like an Authorization header from `-H`, the credentials only go to the start host. For digest auth the first request gets the server's challenge, and later requests reuse it.
 
@@ -227,7 +227,6 @@ On the fixture site with `-d 2`:
 * Only in cewl: `old`, `address`, `archive` (from an HTML comment) and `Probat` (cewl keeps the letters of `Probat5`; cewl-rs drops words with digits unless `--with-numbers` is set).
 * cewl doesn't fetch robots.txt, so it crawls `/private/`. It also reads alt, title and meta text by default. cewl-rs does neither unless asked, which is why its default list has 65 words.
 * With `-a`, both tools found the same 10 names in 14 sample documents from a Kali install (8 PDF, 2 docx, 2 xls, 1 pptx, and a .doc that is really a text file), served on 127.0.0.1. cewl keeps spaces around a name (` XeTeX output ...`); cewl-rs trims them.
-* cewl checks `--allowed` and `--exclude` against the start URL too, so `cewl --allowed '^/blog/' http://site/` fetches nothing. cewl-rs always fetches the start URL and applies them to the links and redirects it follows.
 * Counts are higher in cewl because it counts `/`, `/index.html` and `/blog/../index.html` as three pages. cewl-rs normalizes URLs and counts pages with the same content once.
 
 The script also builds a 300 page site and crawls it with both tools. One run on my machine:
