@@ -148,6 +148,9 @@ async fn run() -> Result<()> {
             result.words.len(),
             result.emails.len()
         );
+        if cfg.groups > 0 {
+            eprintln!("{} unique word groups", result.groups.len());
+        }
     }
 
     let mut out: Box<dyn Write> = match words_file {
@@ -158,7 +161,12 @@ async fn run() -> Result<()> {
     // --email-file implies -e; the emails then go only to that file.
     let emails = args.email || args.email_file.is_some();
     if args.json {
-        output::write_json(&mut out, &result, emails && args.email_file.is_none())?;
+        output::write_json(
+            &mut out,
+            &result,
+            args.groups.is_some(),
+            emails && args.email_file.is_none(),
+        )?;
     } else {
         output::write_words(&mut out, &result, args.count)?;
     }

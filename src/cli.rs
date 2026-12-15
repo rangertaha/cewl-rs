@@ -48,6 +48,10 @@ pub struct Args {
     #[arg(long)]
     pub with_numbers: bool,
 
+    /// Also list groups of N words that appear next to each other
+    #[arg(short = 'g', long, value_name = "N", value_parser = at_least_one::<usize>)]
+    pub groups: Option<usize>,
+
     /// Also read alt and title attributes and meta description/keywords
     #[arg(long)]
     pub attrs: bool,
@@ -179,6 +183,7 @@ impl Args {
             lowercase: self.lowercase,
             with_numbers: self.with_numbers,
         };
+        cfg.groups = self.groups.unwrap_or(0);
         cfg.user_agent = self.user_agent.clone();
         cfg.headers = self.headers.clone();
         cfg.proxy = self.proxy.clone();
@@ -276,9 +281,21 @@ mod tests {
             &["cewl-rs", "-t", "0", "http://127.0.0.1/"],
             &["cewl-rs", "--max-pages", "-1", "http://127.0.0.1/"],
             &["cewl-rs", "--timeout", "ten", "http://127.0.0.1/"],
+            &["cewl-rs", "-g", "0", "http://127.0.0.1/"],
         ] {
             let err = Args::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?}");
         }
+    }
+
+    #[test]
+    fn groups() {
+        let cfg = |args: &[&str]| Args::try_parse_from(args).unwrap().to_config().unwrap();
+        assert_eq!(cfg(&["cewl-rs", "http://127.0.0.1/"]).groups, 0);
+        assert_eq!(cfg(&["cewl-rs", "-g", "3", "http://127.0.0.1/"]).groups, 3);
+        assert_eq!(
+            cfg(&["cewl-rs", "--groups", "2", "http://127.0.0.1/"]).groups,
+            2
+        );
     }
 }
