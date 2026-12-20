@@ -206,12 +206,13 @@ fn object<'a>(
             .split_ascii_whitespace()
             .map_while(|n| n.parse().ok())
             .collect();
-        for (k, pair) in nums.chunks_exact(2).enumerate() {
+        for (k, pair) in nums.as_chunks::<2>().0.iter().enumerate() {
             if pair[0] == num as usize {
                 let start = s.first.checked_add(pair[1])?;
                 let end = nums
-                    .chunks_exact(2)
-                    .nth(k + 1)
+                    .as_chunks::<2>()
+                    .0
+                    .get(k + 1)
                     .and_then(|next| s.first.checked_add(next[1]))
                     .unwrap_or(s.data.len());
                 return s.data.get(start..end.max(start).min(s.data.len()));
@@ -372,7 +373,9 @@ fn hex_at(bytes: &[u8]) -> (Option<Vec<u8>>, usize) {
 fn decode_pdf_text(raw: &[u8]) -> String {
     if let Some(rest) = raw.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| u16::from_be_bytes([p[0], p[1]]))
             .collect();
         String::from_utf16_lossy(&units)
@@ -598,7 +601,9 @@ fn summary_property(d: &[u8], id: u32) -> Option<String> {
         0x1F => {
             let raw = d.get(start..start.checked_add(len.min(MAX_NAME).checked_mul(2)?)?)?;
             let units: Vec<u16> = raw
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| u16::from_le_bytes([p[0], p[1]]))
                 .collect();
             Some(String::from_utf16_lossy(&units))
