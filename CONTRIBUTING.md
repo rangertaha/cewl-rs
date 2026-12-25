@@ -29,5 +29,6 @@ cewl-rs is a clean-room rewrite under the MIT license. Don't copy or translate c
 1. Bump `version` in `Cargo.toml` and add a section to `CHANGELOG.md`
 2. Tag the commit: `git tag -a v0.2.0 -m "Release v0.2.0"`
 3. Push the tag: `git push origin v0.2.0`
+4. Start the release: `gh workflow run release.yml --ref v0.2.0`
 
 The release workflow checks that the tag matches `Cargo.toml`, runs the tests, builds the .deb and .rpm packages and attaches them to a GitHub Release. It also measures test coverage with cargo-llvm-cov and publishes the docs site with `coverage.json` for the badge (only once the repository is public).
