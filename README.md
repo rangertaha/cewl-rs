@@ -1,6 +1,6 @@
 # cewl-rs
 
-[![Build](https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml/badge.svg)](https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml) [![crates.io](https://img.shields.io/crates/v/cewl-rs.svg)](https://crates.io/crates/cewl-rs) [![Docs](https://img.shields.io/badge/docs-guide-blue.svg)](docs/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org) [![Dependencies](https://deps.rs/repo/github/rangertaha/cewl-rs/status.svg)](https://deps.rs/repo/github/rangertaha/cewl-rs) [![Downloads](https://img.shields.io/crates/d/cewl-rs.svg)](https://crates.io/crates/cewl-rs) [![Stars](https://img.shields.io/github/stars/rangertaha/cewl-rs)](https://github.com/rangertaha/cewl-rs/stargazers)
+[![Build](https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml/badge.svg)](https://github.com/rangertaha/cewl-rs/actions/workflows/release.yml) [![Release](https://img.shields.io/github/v/release/rangertaha/cewl-rs)](https://github.com/rangertaha/cewl-rs/releases/latest) [![crates.io](https://img.shields.io/crates/v/cewl-rs.svg)](https://crates.io/crates/cewl-rs) [![Docs](https://img.shields.io/badge/docs-guide-blue.svg)](docs/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org) [![Dependencies](https://deps.rs/repo/github/rangertaha/cewl-rs/status.svg)](https://deps.rs/repo/github/rangertaha/cewl-rs) [![Downloads](https://img.shields.io/crates/d/cewl-rs.svg)](https://crates.io/crates/cewl-rs) [![Stars](https://img.shields.io/github/stars/rangertaha/cewl-rs)](https://github.com/rangertaha/cewl-rs/stargazers)
 
 A Rust rewrite of cewl. Crawls a website and builds a wordlist from its text.
 
@@ -28,8 +28,6 @@ With cargo:
 ```bash
 cargo install cewl-rs
 ```
-
-There is no GitHub release yet. Until there is one, build the packages below with `make deb rpm` (needs cargo-deb and cargo-generate-rpm).
 
 Debian/Ubuntu and Fedora/RHEL packages and a tarball are attached to each [release](https://github.com/rangertaha/cewl-rs/releases), for x86_64 and aarch64. All of them hold a static binary, so they install on any distribution release.
 
