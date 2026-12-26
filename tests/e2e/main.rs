@@ -131,7 +131,7 @@ fn emails_on_stdout() {
     let site = server::start();
     let out = run(&["-e", "-d", "1", &site.url]);
     let (words, emails) = out.split_once("\nEmail addresses found:\n").unwrap();
-    assert_eq!(format!("{words}"), expected("depth1.txt"));
+    assert_eq!(words, expected("depth1.txt"));
     assert_eq!(emails, expected("emails.txt"));
 }
 
